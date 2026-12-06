@@ -15,11 +15,11 @@ const signAccessToken = (user) => {
 // Giữ signToken = signAccessToken để bảo toàn tương thích ngược cho các unit tests và controllers cũ
 const signToken = signAccessToken;
 
-const protect = async (req, res, next) => {
+const createProtect = ({ allowQueryToken = false } = {}) => async (req, res, next) => {
     let token;
     if (req.headers.authorization?.startsWith('Bearer')) {
         token = req.headers.authorization.split(' ')[1];
-    } else if (req.query?.token) {
+    } else if (allowQueryToken && req.query?.token) {
         token = req.query.token;
     }
 
@@ -98,6 +98,9 @@ const protect = async (req, res, next) => {
         return next();
     };
 
+const protect = createProtect({ allowQueryToken: false });
+const protectSse = createProtect({ allowQueryToken: true });
+
 const authorize = (...roles) => {
     return (req, res, next) => {
         if (!roles.includes(req.user.roleData.name)) {
@@ -107,4 +110,4 @@ const authorize = (...roles) => {
     };
 };
 
-module.exports = { protect, authorize, signToken, signAccessToken };
+module.exports = { protect, protectSse, authorize, signToken, signAccessToken };

@@ -128,6 +128,7 @@ exports.updateRoomReadings = async function (arg1, arg2, arg3, arg4, arg5, arg6)
     if (!room || (landlordId && room.building.landlordId !== landlordId)) {
         throw createError(404, "Phòng trọ không tồn tại hoặc bạn không có quyền cập nhật");
     }
+    require('./planQuotaService').assertRoomNotPlanLocked(room, room.building);
 
     const targetPeriod = resolvePeriod(period);
     const readingDate = `${targetPeriod}-01`;

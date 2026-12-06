@@ -94,6 +94,7 @@ exports.generateInvoice = async (arg1, reqLandlordId = null, options = {}) => {
     if (!room || (reqLandlordId && room.building?.landlordId !== reqLandlordId)) {
         throw createError(404, "Phòng không tồn tại hoặc bạn không có quyền tạo hóa đơn cho phòng này.");
     }
+    require('./planQuotaService').assertRoomNotPlanLocked(room, room.building);
 
     const landlordId = room.building ? room.building.landlordId : null;
 
@@ -405,7 +406,7 @@ exports.generateBulkInvoices = async (landlordId, { buildingId, month: rawMonth,
                 totalAmount: Number(res?.invoice?.total ?? res?.invoice?.totalAmount ?? 0),
             });
         } catch (err) {
-            if (err?.statusCode === 409 || err?.statusCode === 404) {
+            if (err?.statusCode === 409 || err?.statusCode === 404 || err?.code === 'PLAN_QUOTA_LOCKED') {
                 skipped.push({ roomId: r.id, roomNumber: r.roomNumber, reason: err.message });
             } else {
                 failed.push({ roomId: r.id, roomNumber: r.roomNumber, reason: err?.message || 'Lỗi không xác định' });

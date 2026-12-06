@@ -296,6 +296,7 @@ describe('UJ-5: Domain Caching & Invalidation (Plan, RevenueStats, SystemStats)'
         const AdminLog = require('../src/models/AdminLog');
         const PlanUpgradeRequest = require('../src/models/PlanUpgradeRequest');
         const adminService = require('../src/services/adminService');
+        const planQuotaService = require('../src/services/planQuotaService');
 
         let userCountCalls = 0;
         stub(Role, 'findOne', async () => ({ id: 2, name: 'landlord' }));
@@ -318,6 +319,7 @@ describe('UJ-5: Domain Caching & Invalidation (Plan, RevenueStats, SystemStats)'
         stub(Plan, 'findOne', async () => ({ name: 'basic', price: 100000, annualPrice: 1000000 }));
         stub(PlanUpgradeRequest, 'update', async () => [0]);
         stub(AdminLog, 'create', async () => ({}));
+        stub(planQuotaService, 'reconcileQuotaLocksForUser', async () => ({}));
         await adminService.updateLandlordPlan(12, 'basic', 1, 'monthly');
 
         await adminService.getSystemStats();

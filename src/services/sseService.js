@@ -63,7 +63,19 @@ const dispatchToLocalUser = (userId, event, data) => {
             userClients.delete(res);
         }
     });
+    if (userClients.size === 0) {
+        clients.delete(id);
+    }
     return true;
+};
+
+exports.getClientCount = (userId) => {
+    if (userId != null) {
+        return clients.get(Number(userId))?.size || 0;
+    }
+    let total = 0;
+    for (const set of clients.values()) total += set.size;
+    return total;
 };
 
 const dispatchLocalBroadcast = (event, data) => {
@@ -100,15 +112,6 @@ exports.addClient = (userId, req, res) => {
 
     res.write(`event: connected\ndata: ${JSON.stringify({ message: "SSE connected", userId: id })}\n\n`);
 
-    const interval = setInterval(() => {
-        try {
-            res.write(`: ping\n\n`);
-        } catch (e) {
-            clearInterval(interval);
-        }
-    }, 30000);
-    if (interval.unref) interval.unref();
-
     const cleanup = () => {
         clearInterval(interval);
         const set = clients.get(id);
@@ -117,6 +120,15 @@ exports.addClient = (userId, req, res) => {
             if (set.size === 0) clients.delete(id);
         }
     };
+
+    const interval = setInterval(() => {
+        try {
+            res.write(`: ping\n\n`);
+        } catch (e) {
+            cleanup();
+        }
+    }, 30000);
+    if (interval.unref) interval.unref();
 
     if (req && typeof req.on === 'function') {
         req.on('close', cleanup);

@@ -38,8 +38,16 @@ const resetLimiter = rateLimit({
   message: { message: 'Bạn thao tác đặt lại mật khẩu quá nhiều lần, vui lòng thử lại sau 15 phút.' }
 });
 
-router.post('/register', registerLandlord);
-router.post('/register-tenant', registerTenant);
+const registerLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Bạn đã đăng ký quá nhiều lần từ IP này, vui lòng thử lại sau 15 phút.' }
+});
+
+router.post('/register', registerLimiter, registerLandlord);
+router.post('/register-tenant', registerLimiter, registerTenant);
 router.post('/login', login);
 router.post('/refresh-token', refreshToken);
 router.post('/logout', logout);

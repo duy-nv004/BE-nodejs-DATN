@@ -16,23 +16,23 @@ const Invoice = sequelize.define('Invoice', {
         allowNull: false 
     },
     roomPrice: { 
-        type: DataTypes.DECIMAL(10, 2) 
+        type: DataTypes.DECIMAL(15, 2) 
     },
     electricityTotal: { 
-        type: DataTypes.DECIMAL(10, 2) 
+        type: DataTypes.DECIMAL(15, 2) 
     },
     waterTotal: { 
-        type: DataTypes.DECIMAL(10, 2) 
+        type: DataTypes.DECIMAL(15, 2) 
     },
     serviceTotal: { 
-        type: DataTypes.DECIMAL(10, 2) 
+        type: DataTypes.DECIMAL(15, 2) 
     }, // Internet + Vệ sinh
     repairFee: {
-        type: DataTypes.DECIMAL(10, 2),
+        type: DataTypes.DECIMAL(15, 2),
         defaultValue: 0
     }, // Phụ thu tiền sửa chữa / đền bù hư hại nếu khách chịu
     totalAmount: { 
-        type: DataTypes.DECIMAL(10, 2) 
+        type: DataTypes.DECIMAL(15, 2) 
     },
     // --- TRƯỜNG MỚI ĐỂ LƯU MÃ QR ---
     qrCodeUrl: { 

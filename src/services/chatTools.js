@@ -366,7 +366,7 @@ const CHAT_TOOLS = {
                     properties: {
                         description: { type: "string", description: "Mô tả chi tiết sự cố" },
                         severity: { type: "string", enum: ["low", "medium", "high"], description: "Mức độ khẩn cấp, mặc định medium" },
-                        roomId: { type: "integer", description: "ID phòng gặp sự cố (khi khách thuê nhiều phòng), bỏ trống = phòng đầu tiên đang thuê" }
+                        roomId: { type: "integer", description: "ID phòng gặp sự cố (bắt buộc truyền nếu đang thuê từ 2 phòng trở lên; có thể bỏ trống nếu chỉ thuê 1 phòng)" }
                     },
                     required: ["description"]
                 }

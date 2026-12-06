@@ -1,6 +1,7 @@
 const User = require('../models/User');
 const PlanUpgradeRequest = require('../models/PlanUpgradeRequest');
 const notificationService = require('./notificationService');
+const planQuotaService = require('./planQuotaService');
 const userCache = require('../utils/userCache');
 const { Op } = require('sequelize');
 const { todayVN, isExpiredVN, daysRemainingVN, addPlanDaysVN } = require('../utils/dateVN');
@@ -82,6 +83,11 @@ const syncExpiredPlan = async (user, now = new Date()) => {
 
     if (user.id) {
         await userCache.del(user.id);
+        await planQuotaService.reconcileQuotaLocksForUser(user.id, 'free').catch((err) => {
+            if (!err?.name?.includes('Connection')) {
+                console.warn('[planService] reconcileQuotaLocksForUser error:', err.message);
+            }
+        });
     }
 
     return { expired: true, oldPlan };
@@ -114,9 +120,17 @@ const expireAllOverduePlans = async (now = new Date()) => {
     }
 
     const [updatedCount] = await User.update(
-        { plan: 'free', planExpiresAt: null, billingCycle: null, planSource: null },
+        { plan: 'free', planExpiresAt: null, billingCycle: null, planSource: null, quotaSelectionLocked: false },
         { where: whereOverdue }
     );
+
+    if (expiredUsers.length > 0) {
+        await Promise.all(
+            expiredUsers.map((u) =>
+                planQuotaService.reconcileQuotaLocksForUser(u.id, 'free', { skipUserUpdate: true }).catch(() => {})
+            )
+        );
+    }
 
     if (expiredUsers.length > 0 && notificationService && typeof notificationService.createNotification === 'function') {
         await Promise.all(

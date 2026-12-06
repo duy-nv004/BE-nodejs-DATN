@@ -6,6 +6,7 @@ const { test, describe, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const Plan = require('../src/models/Plan');
 const AdminLog = require('../src/models/AdminLog');
+const planQuotaService = require('../src/services/planQuotaService');
 const service = require('../src/services/adminService');
 
 const restores = [];
@@ -195,6 +196,7 @@ describe('updateLandlordPlan', () => {
             { name: 'pro', price: 200000, annualPrice: 1920000 },
         ]);
         stub(AdminLog, 'create', async (d) => d);
+        stub(planQuotaService, 'reconcileQuotaLocksForUser', async () => ({ unlockedBuildings: [], lockedBuildings: [], unlockedRooms: [], lockedRooms: [] }));
         return l;
     };
 
@@ -234,9 +236,19 @@ describe('updateLandlordPlan', () => {
     });
 
     test('free -> basic: hạn = hôm nay + 30', async () => {
-        const l = setupPlan({ plan: 'free', planExpiresAt: null });
+        const l = setupPlan({ plan: 'free', planExpiresAt: null, quotaSelectionLocked: true });
+        const reconcileCalls = [];
+        stub(planQuotaService, 'reconcileQuotaLocksForUser', async (...args) => {
+            reconcileCalls.push(args);
+            return { unlockedBuildings: [1, 2], lockedBuildings: [], unlockedRooms: [10, 11], lockedRooms: [] };
+        });
         await service.updateLandlordPlan(3, 'basic', 9);
         assert.equal(l.planExpiresAt, isoIn(30));
+        assert.equal(l.quotaSelectionLocked, false);
+        assert.equal(reconcileCalls.length, 1);
+        assert.equal(reconcileCalls[0][0], 3);
+        assert.equal(reconcileCalls[0][1], 'basic');
+        assert.equal(reconcileCalls[0][2].skipUserUpdate, true);
     });
 
     test('free -> basic annual: hạn = hôm nay + 365, billingCycle = annual', async () => {
@@ -308,6 +320,25 @@ describe('getSystemStats & getLandlordsList & getSePayEvents (T2.10, T3.4, T1.3)
         assert.equal(res.total, 1);
         assert.equal(res.items.length, 1);
         assert.equal(queryOpts.where.status, 'REJECTED');
+    });
+
+    test('getUpgradeRequests trả danh sách yêu cầu nâng cấp kèm thông tin landlord và lọc status', async () => {
+        let queryOpts = null;
+        stub(PlanUpgradeRequest, 'findAndCountAll', async (opts) => {
+            queryOpts = opts;
+            return {
+                rows: [{ id: 11, planName: 'pro', status: 'pending', landlord: { id: 5, name: 'Chủ A', email: 'a@x.com' } }],
+                count: 1,
+            };
+        });
+
+        const res = await service.getUpgradeRequests({ page: 2, pageSize: 10, status: 'pending' });
+        assert.equal(res.total, 1);
+        assert.equal(res.page, 2);
+        assert.equal(res.pageSize, 10);
+        assert.equal(queryOpts.where.status, 'pending');
+        assert.equal(queryOpts.offset, 10);
+        assert.ok(Array.isArray(queryOpts.include) && queryOpts.include.some((inc) => inc.as === 'landlord'));
     });
 });
 

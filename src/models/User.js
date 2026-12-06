@@ -28,6 +28,7 @@ const User = sequelize.define('User', {
     planExpiresAt: { type: DataTypes.DATEONLY, allowNull: true },
     billingCycle: { type: DataTypes.ENUM('monthly', 'annual'), allowNull: true },
     planSource: { type: DataTypes.ENUM('sepay', 'admin'), allowNull: true },
+    quotaSelectionLocked: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     aiUseCountThisMonth: { type: DataTypes.INTEGER, defaultValue: 0 },
     lastAiUseMonth: { type: DataTypes.STRING, allowNull: true },
     ownerId: { type: DataTypes.INTEGER, allowNull: true }, // Lưu ID của Landlord tạo ra Tenant này
@@ -50,7 +51,10 @@ const User = sequelize.define('User', {
     // Tăng khi đổi/reset mật khẩu; token mang version cũ bị protect từ chối (thu hồi phiên)
     tokenVersion: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     resetPasswordToken: { type: DataTypes.STRING, allowNull: true },
-    resetPasswordExpiresAt: { type: DataTypes.DATE, allowNull: true }
+    resetPasswordExpiresAt: { type: DataTypes.DATE, allowNull: true },
+    resetPasswordAttempts: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    chatUseCountThisMonth: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    lastChatUseMonth: { type: DataTypes.STRING, allowNull: true }
 }, {
     tableName: 'Users',
     hooks: {

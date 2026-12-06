@@ -6,12 +6,14 @@ const {
   markAllAsRead,
   streamNotifications
 } = require('../controllers/notificationController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, protectSse } = require('../middleware/authMiddleware');
 
-// Bảo vệ tất cả các tuyến đường thông báo
+// Route SSE hỗ trợ query token vì EventSource không gửi được Authorization header
+router.get('/stream', protectSse, streamNotifications);
+
+// Bảo vệ các tuyến đường REST thông báo bằng header Authorization chuẩn
 router.use(protect);
 
-router.get('/stream', streamNotifications);
 router.get('/', getNotifications);
 router.put('/read-all', markAllAsRead);
 router.put('/:id/read', markAsRead);

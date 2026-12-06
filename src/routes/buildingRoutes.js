@@ -14,9 +14,12 @@ const {
   getTenants,
   updateTenant,
   deleteTenant,
+  resetTenantPassword,
   getLandlordSupportRequests,
   updateSupportRequestStatus,
-  updateBuildingService
+  updateBuildingService,
+  getQuotaStatus,
+  updateQuotaSelection
 } = require('../controllers/buildingController');
 const { getLandlordBookings, updateBookingStatus } = require('../controllers/publicController');
 const { protect, authorize } = require('../middleware/authMiddleware');
@@ -42,6 +45,10 @@ const checkRoomLimitClean = (req, res, next) =>
 // Tất cả các lệnh dưới đây chỉ dành cho Landlord
 router.use(protect, authorize('landlord'));
 
+// 0. Trạng thái hạn mức gói & chọn tài nguyên giữ lại khi hạ gói
+router.get('/quota-status', getQuotaStatus);
+router.post('/quota-selection', updateQuotaSelection);
+
 // 1. Quản lý tòa nhà (Buildings)
 router.post('/buildings', checkBuildingLimit, createBuilding);
 router.get('/buildings', getBuildings);
@@ -63,6 +70,7 @@ router.post('/meter-readings/check-anomaly', checkMeterAnomaly);
 // 4. Quản lý khách thuê (Tenants)
 router.get('/tenants', getTenants);
 router.put('/tenants/:id', updateTenant);
+router.post('/tenants/:id/reset-password', resetTenantPassword);
 router.delete('/tenants/:id', deleteTenant);
 
 // 5. Quản lý sự cố/báo hỏng (Support Requests)

@@ -71,16 +71,6 @@ const loginLimiter = rateLimit({
 });
 app.use('/api/auth/login', loginLimiter);
 
-// Chống spam gửi khiếu nại mở khóa tài khoản (endpoint công khai)
-const appealLimiter = rateLimit({
-    windowMs: 60 * 60 * 1000, // 1 giờ
-    max: 5,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { message: 'Bạn đã gửi quá nhiều khiếu nại. Vui lòng thử lại sau.' }
-});
-app.use('/api/auth/appeal', appealLimiter);
-
 if (!fs.existsSync("./uploads")) {
   fs.mkdirSync("./uploads");
   console.log("📁 Thư mục /uploads đã được tạo tự động.");

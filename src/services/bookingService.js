@@ -129,7 +129,7 @@ exports.getPublicRooms = async (query = {}) => {
     const capacityFilter = query.capacity !== undefined && query.capacity !== '' ? Number(query.capacity) : null;
 
     // Đẩy các điều kiện lọc phạm vi giá, diện tích, sức chứa xuống SQL trước để tránh tải thừa dữ liệu
-    const roomWhere = { status: 'empty' };
+    const roomWhere = { status: 'empty', isPlanLocked: false };
     if (Number.isFinite(minPrice) || Number.isFinite(maxPrice)) {
         roomWhere.price = {};
         if (Number.isFinite(minPrice)) roomWhere.price[Op.gte] = minPrice;
@@ -142,7 +142,7 @@ exports.getPublicRooms = async (query = {}) => {
         roomWhere.capacity = { [Op.gte]: capacityFilter };
     }
 
-    const buildingWhere = {};
+    const buildingWhere = { isPlanLocked: false };
     const andConds = [];
     if (query.city && String(query.city).trim()) {
         const rawCity = String(query.city).trim();
@@ -185,10 +185,10 @@ exports.getPublicRooms = async (query = {}) => {
                 model: Building,
                 as: 'building',
                 required: true,
-                ...(andConds.length > 0 ? { where: buildingWhere } : {}),
+                where: buildingWhere,
                 include: [
                     { model: Service, as: 'service', required: false },
-                    { model: User, as: 'landlord', attributes: ['id', 'name', 'phone'], required: false }
+                    { model: User, as: 'landlord', attributes: ['id', 'name', 'phone'], where: { status: 'active' }, required: true }
                 ]
             }
         ],
@@ -363,7 +363,7 @@ exports.getPublicRoomDetail = async (roomId) => {
                 as: 'building',
                 include: [
                     { model: Service, as: 'service', required: false },
-                    { model: User, as: 'landlord', attributes: ['id', 'name', 'phone'], required: false }
+                    { model: User, as: 'landlord', attributes: ['id', 'name', 'phone'], where: { status: 'active' }, required: true }
                 ]
             }
         ]
@@ -477,6 +477,9 @@ exports.createPublicBooking = async (data = {}, { authenticatedUserId = null } =
         });
         if (!room || !room.building) {
             throw createError(404, 'Phòng trọ không tồn tại');
+        }
+        if (room.isPlanLocked || room.building.isPlanLocked) {
+            throw createError(403, 'Phòng trọ này hiện tạm ngừng nhận đặt phòng.');
         }
         if (room.status !== 'empty') {
             throw createError(400, `Phòng ${room.roomNumber} hiện không còn trống để đặt lịch hoặc đặt cọc`);
@@ -709,6 +712,9 @@ exports.updateBookingStatus = async (landlordId, bookingId, { status, note, forf
 
         const prevStatus = booking.status;
         const room = booking.room || await Room.findByPk(booking.roomId, txOpts);
+        if (status === 'confirmed' || status === 'deposit_paid') {
+            require('./planQuotaService').assertRoomNotPlanLocked(room);
+        }
 
         if (status === 'deposit_paid') {
             if (room && room.status === 'occupied') {

@@ -129,6 +129,9 @@ describe('Vòng đời PlanUpgradeRequest (T1.16 & T2.12)', () => {
         });
         const logs = [];
         stub(AdminLog, 'create', async (d) => { logs.push(d); return d; });
+        stub(require('../src/services/planQuotaService'), 'reconcileQuotaLocksForUser', async () => ({
+            unlockedBuildings: [], lockedBuildings: [], unlockedRooms: [], lockedRooms: [],
+        }));
 
         await adminService.updateLandlordPlan(5, 'pro', 99, 'annual');
 

@@ -95,6 +95,11 @@ exports.processWebhookPayload = async (payload) => {
         };
     }
 
+    const { transferType } = payload || {};
+    if (transferType && String(transferType).toLowerCase() === 'out') {
+        return { success: true, ignored: true, message: 'Bỏ qua giao dịch tiền ra (out)' };
+    }
+
     let event = null;
     if (transferContent) {
         const eventKey = buildEventKey(payload, transferContent, amount);
@@ -272,6 +277,7 @@ const processPayload = async (payload, transferContent, amount) => {
             });
             locked.billingCycle = cycle;
             locked.planSource = 'sepay';
+            locked.quotaSelectionLocked = false;
             await locked.save(txOpt);
 
             if (request) {
@@ -297,6 +303,9 @@ const processPayload = async (payload, transferContent, amount) => {
         landlord.planExpiresAt = activated.planExpiresAt;
         landlord.billingCycle = activated.billingCycle;
         landlord.planSource = activated.planSource;
+        await require('./planQuotaService').reconcileQuotaLocksForUser(landlord.id, plan.name).catch((err) => {
+            console.warn('[sepayService] reconcileQuotaLocksForUser error:', err?.message);
+        });
         await userCache.del(landlord.id);
         await cacheHelper.del('cache:stats:admin:system');
 
@@ -561,6 +570,24 @@ const processPayload = async (payload, transferContent, amount) => {
                         booking.id
                     );
                 }
+                if (booking.tenantId) {
+                    await notificationService.createNotification(
+                        booking.tenantId,
+                        'Chưa đủ tiền cọc giữ phòng',
+                        `${msg}. Vui lòng chuyển bổ sung hoặc liên hệ chủ trọ để được hỗ trợ.`,
+                        'room_booking',
+                        booking.id
+                    );
+                    try {
+                        const sseService = require('./sseService');
+                        sseService.sendToUser(booking.tenantId, 'booking_deposit_underpaid', {
+                            bookingId: booking.id,
+                            roomId: booking.roomId,
+                            amount,
+                            requiredDeposit,
+                        });
+                    } catch {}
+                }
                 return { success: false, type: 'BOOKING_DEPOSIT_UNDERPAID', landlordId, message: msg };
             }
 
@@ -579,13 +606,34 @@ const processPayload = async (payload, transferContent, amount) => {
             });
             const roomNumber = room?.roomNumber || String(booking.roomId);
 
-            // Xử lý tranh chấp cọc (Race Condition): phòng đã bị giữ chỗ hoặc cho thuê bởi đơn khác
-            if (room && room.status !== 'empty') {
+            // Phương án A: Đơn đã hết hạn/hủy (cancelled/rejected) hoặc phòng đã có người giữ/thuê -> deposit_conflict
+            const isExpiredOrCancelled = booking.status === 'cancelled' || booking.status === 'rejected';
+            const isRoomUnavailable = Boolean(room && room.status !== 'empty');
+            if (isExpiredOrCancelled || isRoomUnavailable) {
+                const conflictReason = isExpiredOrCancelled
+                    ? `Đơn đặt cọc #${booking.id} đã ở trạng thái "${booking.status}" (quá hạn giữ chỗ hoặc đã hủy)`
+                    : `Phòng ${roomNumber} đang ở trạng thái ${room.status}`;
+
                 booking.paymentStatus = 'paid';
                 booking.status = 'deposit_conflict';
                 booking.paidAt = new Date();
                 booking.transactionReference = txRef;
                 await booking.save(txOpt);
+
+                try {
+                    await DepositRecord.create({
+                        contractId: booking.contractId || null,
+                        bookingId: booking.id,
+                        roomId: booking.roomId,
+                        tenantId: booking.tenantId || null,
+                        landlordId: landlordId || null,
+                        amount: amount || requiredDeposit,
+                        status: 'held',
+                        notes: `Tranh chấp cọc (deposit_conflict) cần hoàn tiền — ${conflictReason} (SePay: ${txRef || transferContent})`,
+                    }, txOpt);
+                } catch (depErr) {
+                    console.warn('[SePay] Không thể tạo DepositRecord cho deposit_conflict:', depErr.message);
+                }
 
                 try {
                     const sseService = require('./sseService');
@@ -596,14 +644,14 @@ const processPayload = async (payload, transferContent, amount) => {
                 await writeAdminLog({
                     action: 'BOOKING_DEPOSIT_CONFLICT',
                     targetUserId: landlordId || null,
-                    description: `[SePay Deposit Conflict] Đặt cọc #${booking.id} phòng ${roomNumber} nhận ${amount.toLocaleString('vi-VN')} VNĐ nhưng phòng đang ở trạng thái ${room.status} (Mã GD: ${txRef}).`
+                    description: `[SePay Deposit Conflict] Đặt cọc #${booking.id} phòng ${roomNumber} nhận ${amount.toLocaleString('vi-VN')} VNĐ — ${conflictReason} (Mã GD: ${txRef}).`
                 });
 
                 if (landlordId) {
                     await notificationService.createNotification(
                         landlordId,
-                        'Cảnh báo trùng cọc giữ phòng',
-                        `Khách ${booking.guestName} (${booking.guestPhone}) vừa chuyển cọc ${amount.toLocaleString('vi-VN')}đ cho Phòng ${roomNumber}, nhưng phòng này đã được giữ chỗ/cho thuê trước đó. Vui lòng kiểm tra hoàn cọc cho khách.`,
+                        'Cảnh báo cọc giữ phòng cần đối soát hoàn tiền',
+                        `Khách ${booking.guestName} (${booking.guestPhone}) vừa chuyển cọc ${amount.toLocaleString('vi-VN')}đ cho Phòng ${roomNumber}, nhưng ${conflictReason}. Vui lòng kiểm tra hoàn cọc cho khách.`,
                         'room_booking',
                         booking.id
                     );
@@ -611,8 +659,8 @@ const processPayload = async (payload, transferContent, amount) => {
                 if (booking.tenantId) {
                     await notificationService.createNotification(
                         booking.tenantId,
-                        'Phòng đã có người giữ trước — Chờ hoàn cọc',
-                        `Tiền cọc ${amount.toLocaleString('vi-VN')}đ cho Phòng ${roomNumber} đã được ghi nhận, tuy nhiên phòng vừa có người đặt giữ trước đó. Chủ nhà sẽ liên hệ hoàn cọc hoặc hỗ trợ đổi phòng.`,
+                        'Đơn cọc hết hạn hoặc phòng đã có người giữ — Chờ hoàn cọc',
+                        `Tiền cọc ${amount.toLocaleString('vi-VN')}đ cho Phòng ${roomNumber} đã được ghi nhận, tuy nhiên ${conflictReason}. Chủ nhà sẽ liên hệ hoàn cọc hoặc hỗ trợ đổi phòng.`,
                         'room_booking',
                         booking.id
                     );
@@ -624,7 +672,7 @@ const processPayload = async (payload, transferContent, amount) => {
                     type: 'BOOKING_DEPOSIT_CONFLICT',
                     bookingId: booking.id,
                     landlordId,
-                    message: `Phòng ${roomNumber} đã có người giữ trước khi tiền cọc #${booking.id} về tài khoản. Đã đánh dấu tranh chấp để chủ trọ hoàn cọc.`
+                    message: `${conflictReason} khi tiền cọc #${booking.id} về tài khoản. Đã đánh dấu tranh chấp để chủ trọ hoàn cọc.`
                 };
             }
 

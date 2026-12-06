@@ -112,6 +112,8 @@ describe('updateRequestStatus (S1)', () => {
         const r = fakeRequest();
         let content;
         stub(SupportRequest, 'findByPk', async () => r);
+        stub(SupportRequest, 'update', async () => [1]);
+        stub(SupportRequest, 'update', async () => [1]);
         stub(notificationService, 'createNotification', async (uid, title, c) => { content = c; });
         await service.updateRequestStatus(2, 3, { status: 'resolved', landlordNote: 'Đã thay vòi', repairCost: 150000 });
         assert.equal(r.status, 'resolved');
@@ -129,6 +131,8 @@ describe('updateRequestStatus (S1)', () => {
     test('gán chargeToTenant = true khi chủ nhà chọn phụ thu khách thuê', async () => {
         const r = fakeRequest();
         stub(SupportRequest, 'findByPk', async () => r);
+        stub(SupportRequest, 'update', async () => [1]);
+        stub(SupportRequest, 'update', async () => [1]);
         stub(notificationService, 'createNotification', async () => {});
         await service.updateRequestStatus(2, 3, { status: 'resolved', repairCost: 200000, chargeToTenant: true });
         assert.equal(r.chargeToTenant, true);
@@ -138,6 +142,8 @@ describe('updateRequestStatus (S1)', () => {
     test('chargeToTenant mặc định false nếu không truyền', async () => {
         const r = fakeRequest();
         stub(SupportRequest, 'findByPk', async () => r);
+        stub(SupportRequest, 'update', async () => [1]);
+        stub(SupportRequest, 'update', async () => [1]);
         stub(notificationService, 'createNotification', async () => {});
         await service.updateRequestStatus(2, 3, { status: 'resolved', repairCost: 100000 });
         assert.equal(r.chargeToTenant, false);
@@ -233,6 +239,7 @@ describe('updateRequestStatus chuyển trạng thái (F2)', () => {
         const r = { id: 3, tenantId: 7, description: 'Vòi rò nước', status, saved: 0 };
         r.save = async () => { r.saved++; };
         stub(SupportRequest, 'findByPk', async () => r);
+        stub(SupportRequest, 'update', async () => [1]);
         const sent = [];
         stub(notificationService, 'createNotification', async (...a) => { sent.push(a); });
         return { r, sent };
@@ -305,6 +312,7 @@ describe('T2.13 & T2.17: escapeTelegramMarkdown, gửi Telegram và cập nhật
             tenant: { id: 7, telegramChatId: '777888' }
         };
         stub(SupportRequest, 'findByPk', async () => r);
+        stub(SupportRequest, 'update', async () => [1]);
         let updateArgs;
         stub(SupportRequest, 'update', async (fields, opts) => {
             updateArgs = [fields, opts];
@@ -328,6 +336,7 @@ describe('T2.13 & T2.17: escapeTelegramMarkdown, gửi Telegram và cập nhật
             tenant: { id: 7, telegramChatId: '777888' }
         };
         stub(SupportRequest, 'findByPk', async () => r);
+        stub(SupportRequest, 'update', async () => [1]);
         stub(SupportRequest, 'update', async () => [1]);
         stub(notificationService, 'createNotification', async () => {});
         const tgNotifs = [];

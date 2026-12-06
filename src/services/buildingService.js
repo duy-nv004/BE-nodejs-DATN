@@ -13,6 +13,7 @@ const { Op } = require('sequelize');
 const { createError, isOfflineOrMockTxError } = require('../utils/errors');
 const { validateEmail, validatePhone } = require('../utils/validators');
 const { assertBuildingLimit, assertRoomLimit } = require('../middleware/checkLimit');
+const { assertBuildingNotPlanLocked, assertRoomNotPlanLocked } = require('./planQuotaService');
 const { inferLocationFromAddress } = require('../utils/vnLocations');
 
 /** Giá hợp lệ: số hữu hạn >= 0 (chuỗi rỗng / boolean / chữ đều bị từ chối) */
@@ -152,6 +153,7 @@ exports.updateBuilding = async (landlordId, buildingId, { name, address, city, d
     if (!building) {
         throw createError(404, 'Tòa nhà không tồn tại hoặc bạn không có quyền cập nhật');
     }
+    assertBuildingNotPlanLocked(building);
 
     const parsedLat = latitude === null || latitude === '' ? null : parseCoordinate(latitude, -90, 90, 'Vĩ độ (latitude)');
     const parsedLng = longitude === null || longitude === '' ? null : parseCoordinate(longitude, -180, 180, 'Kinh độ (longitude)');
@@ -227,6 +229,7 @@ exports.createRoom = async (landlordId, { roomNumber, price, capacity, area, bui
         if (!building) {
             throw createError(404, 'Tòa nhà không tồn tại hoặc bạn không có quyền truy cập');
         }
+        assertBuildingNotPlanLocked(building);
         const landlord = await loadLandlord(landlordId, { transaction, lock: true });
         await assertRoomLimit(landlord, buildingId, txOpts);
         await assertRoomNumberFree(buildingId, normalizedRoomNumber, undefined, txOpts);
@@ -399,6 +402,7 @@ exports.updateRoom = async (landlordId, roomId, { roomNumber, price, capacity, a
     if (!room || room.building.landlordId !== landlordId) {
         throw createError(404, 'Phòng trọ không tồn tại hoặc bạn không có quyền chỉnh sửa');
     }
+    assertRoomNotPlanLocked(room, room.building);
 
     // Kiểm tra hết trước khi gán để lỗi không để lại instance sửa dở
     if (price !== undefined && !isValidPrice(price)) {
@@ -680,6 +684,7 @@ exports.updateBuildingService = async (landlordId, buildingId, serviceData) => {
     if (!building) {
         throw createError(404, 'Tòa nhà không tồn tại hoặc bạn không có quyền cập nhật');
     }
+    assertBuildingNotPlanLocked(building);
 
     const { electricityPrice, waterPrice, internetPrice, cleaningPrice } = serviceData;
     for (const v of [electricityPrice, waterPrice, internetPrice, cleaningPrice]) {
@@ -700,4 +705,63 @@ exports.updateBuildingService = async (landlordId, buildingId, serviceData) => {
 
     await service.save();
     return service;
+};
+
+// 13. CHỦ NHÀ ĐẶT LẠI MẬT KHẨU VỀ MẶC ĐỊNH CHO KHÁCH THUÊ (KHÔNG CẦN EMAIL)
+exports.resetTenantPassword = async (landlordId, tenantId) => {
+    const RefreshToken = require('../models/RefreshToken');
+    const userCache = require('../utils/userCache');
+    const Role = require('../models/Role');
+
+    const tenant = await User.findOne({
+        where: { id: tenantId },
+        include: [{ model: Role, as: 'roleData', required: false }]
+    });
+    if (!tenant) {
+        throw createError(404, 'Không tìm thấy tài khoản khách thuê');
+    }
+
+    const roleName = tenant.roleData?.name;
+    if (roleName && roleName !== 'tenant') {
+        throw createError(403, 'Chỉ được phép đặt lại mật khẩu cho tài khoản khách thuê');
+    }
+
+    // Kiểm tra quyền quản lý: là ownerId hoặc khách đang có hợp đồng tại tòa nhà của chủ nhà
+    let hasAccess = tenant.ownerId === landlordId;
+    if (!hasAccess) {
+        const contractCount = await Contract.count({
+            where: { tenantId: tenant.id },
+            include: [{ model: Room, as: 'room', required: true, include: [{ model: Building, as: 'building', where: { landlordId }, required: true }] }]
+        });
+        hasAccess = contractCount > 0;
+    }
+    if (!hasAccess) {
+        throw createError(403, 'Bạn không có quyền đặt lại mật khẩu cho khách thuê này');
+    }
+
+    const defaultPassword = process.env.DEFAULT_TENANT_PASSWORD || '123456';
+    tenant.password = defaultPassword;
+    tenant.tokenVersion = Number(tenant.tokenVersion || 0) + 1;
+    await tenant.save();
+
+    await RefreshToken.update(
+        { isRevoked: true, revokedReason: 'landlord_password_reset' },
+        { where: { userId: tenant.id, isRevoked: false } }
+    );
+    await userCache.del(tenant.id);
+
+    if (tenant.telegramChatId && process.env.TELEGRAM_BOT_TOKEN) {
+        try {
+            const axios = require('axios');
+            await axios.post(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+                chat_id: tenant.telegramChatId,
+                text: `🔑 Chủ nhà vừa đặt lại mật khẩu tài khoản thuê trọ của bạn về mặc định: ${defaultPassword}\nVui lòng đăng nhập và đổi lại mật khẩu mới để bảo mật tài khoản.`
+            });
+        } catch {}
+    }
+
+    return {
+        message: `Đã đặt lại mật khẩu cho khách thuê ${tenant.name} về mặc định (${defaultPassword})`,
+        defaultPassword,
+    };
 };

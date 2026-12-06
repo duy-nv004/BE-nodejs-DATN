@@ -172,3 +172,33 @@ exports.updateBuildingService = async (req, res) => {
         sendError(res, err);
     }
 };
+
+// 15. XEM TRẠNG THÁI HẠN MỨC GÓI & TÀI NGUYÊN ĐANG TẠM KHÓA
+exports.getQuotaStatus = async (req, res) => {
+    try {
+        const result = await require('../services/planQuotaService').getQuotaStatusForUser(req.user.id);
+        res.json(result);
+    } catch (err) {
+        sendError(res, err);
+    }
+};
+
+// 16. CHỦ NHÀ CHỌN DANH SÁCH TÒA NHÀ / PHÒNG GIỮ LẠI KHI HẠ GÓI
+exports.updateQuotaSelection = async (req, res) => {
+    try {
+        const result = await require('../services/planQuotaService').applyUserQuotaSelection(req.user.id, req.body);
+        res.json({ message: "Đã cập nhật danh sách tòa nhà và phòng hoạt động!", ...result });
+    } catch (err) {
+        sendError(res, err);
+    }
+};
+
+// 17. CHỦ NHÀ ĐẶT LẠI MẬT KHẨU VỀ MẶC ĐỊNH CHO KHÁCH THUÊ
+exports.resetTenantPassword = async (req, res) => {
+    try {
+        const result = await buildingService.resetTenantPassword(req.user.id, req.params.id);
+        res.json(result);
+    } catch (err) {
+        sendError(res, err);
+    }
+};

@@ -13,13 +13,13 @@ const DepositRecord = sequelize.define('DepositRecord', {
         type: DataTypes.INTEGER,
         allowNull: true
     },
-    amount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
+    amount: { type: DataTypes.DECIMAL(15, 2), defaultValue: 0 },
     status: {
         type: DataTypes.ENUM('held', 'refunded', 'deducted', 'forfeited'),
         defaultValue: 'held'
     },
-    refundedAmount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
-    deductedAmount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
+    refundedAmount: { type: DataTypes.DECIMAL(15, 2), defaultValue: 0 },
+    deductedAmount: { type: DataTypes.DECIMAL(15, 2), defaultValue: 0 },
     note: { type: DataTypes.TEXT, allowNull: true },
     refundedAt: { type: DataTypes.DATE, allowNull: true }
 }, { tableName: 'DepositRecords' });

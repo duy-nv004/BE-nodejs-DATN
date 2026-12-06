@@ -331,6 +331,15 @@ exports.updateRequestStatus = async (landlordId, requestId, { status, landlordNo
             'support_request',
             request.id
         );
+        try {
+            const sseService = require('./sseService');
+            sseService.sendToUser(request.tenantId, 'support_status_updated', {
+                requestId: request.id,
+                status,
+                statusLabel: statusMap[status] || status,
+                description: request.description.substring(0, 60),
+            });
+        } catch {}
     } catch (err) {
         console.error("Lỗi tạo thông báo sự cố cho khách thuê:", err);
     }

@@ -49,6 +49,7 @@ const runBootstrapMigrations = async (sequelize) => {
     tokenVersion: { type: DT.INTEGER, allowNull: false, defaultValue: 0 },
     resetPasswordToken: { type: DT.STRING, allowNull: true },
     resetPasswordExpiresAt: { type: DT.DATE, allowNull: true },
+    quotaSelectionLocked: { type: DT.BOOLEAN, allowNull: false, defaultValue: false },
   };
   for (const [col, def] of Object.entries(userCols)) {
     if (!tableDefinition[col]) {
@@ -291,6 +292,39 @@ const runBootstrapMigrations = async (sequelize) => {
   await ensureIndex(queryInterface, 'Rooms', 'rooms_status_price_area_idx', ['status', 'price', 'area']);
   await ensureIndex(queryInterface, 'Buildings', 'buildings_city_district_idx', ['city', 'district']);
   await ensureIndex(queryInterface, 'Invoices', 'invoices_landlord_year_month_status_idx', ['landlordId', 'year', 'month', 'isPaid']);
+
+  // 12. Cột khóa tài nguyên khi hạ gói / vượt hạn mức (isPlanLocked)
+  try {
+    const bTable = await queryInterface.describeTable('Buildings');
+    if (!bTable.isPlanLocked) {
+      await queryInterface.addColumn('Buildings', 'isPlanLocked', { type: DT.BOOLEAN, allowNull: false, defaultValue: false });
+    }
+    const rTable = await queryInterface.describeTable('Rooms');
+    if (!rTable.isPlanLocked) {
+      await queryInterface.addColumn('Rooms', 'isPlanLocked', { type: DT.BOOLEAN, allowNull: false, defaultValue: false });
+    }
+  } catch {
+    // Bỏ qua nếu bảng chưa được sync lần đầu
+  }
+
+  // 13. Bổ sung resetPasswordAttempts & nâng độ chính xác cột tiền tệ lên DECIMAL(15, 2)
+  try {
+    const uTable = await queryInterface.describeTable('Users');
+    if (!uTable.resetPasswordAttempts) {
+      await queryInterface.addColumn('Users', 'resetPasswordAttempts', { type: DT.INTEGER, allowNull: false, defaultValue: 0 });
+    }
+  } catch {}
+
+  const decimalAlters = [
+    'ALTER TABLE Rooms MODIFY COLUMN price DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN depositAmount DECIMAL(15,2) NULL DEFAULT 0',
+    'ALTER TABLE Plans MODIFY COLUMN price DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN annualPrice DECIMAL(15,2) DEFAULT 0',
+    'ALTER TABLE DepositRecords MODIFY COLUMN amount DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN refundedAmount DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN deductedAmount DECIMAL(15,2) DEFAULT 0',
+    'ALTER TABLE Contracts MODIFY COLUMN deposit DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN rentPrice DECIMAL(15,2) NULL, MODIFY COLUMN electricityPrice DECIMAL(15,2) NOT NULL, MODIFY COLUMN waterPrice DECIMAL(15,2) NOT NULL, MODIFY COLUMN internetPrice DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN cleaningPrice DECIMAL(15,2) DEFAULT 0',
+    'ALTER TABLE Invoices MODIFY COLUMN roomPrice DECIMAL(15,2) NULL, MODIFY COLUMN electricityTotal DECIMAL(15,2) NULL, MODIFY COLUMN waterTotal DECIMAL(15,2) NULL, MODIFY COLUMN serviceTotal DECIMAL(15,2) NULL, MODIFY COLUMN repairFee DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN totalAmount DECIMAL(15,2) NULL',
+  ];
+  for (const sql of decimalAlters) {
+    await sequelize.query(sql).catch(() => {});
+  }
 };
 
 module.exports = {

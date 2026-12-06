@@ -8,15 +8,15 @@ const Contract = sequelize.define('Contract', {
     id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
     startDate: { type: DataTypes.DATEONLY, allowNull: false },
     endDate: { type: DataTypes.DATEONLY, allowNull: false },
-    deposit: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
+    deposit: { type: DataTypes.DECIMAL(15, 2), defaultValue: 0 },
     // Giá thuê chốt trong hợp đồng (I5). null = HĐ cũ, hóa đơn fallback về Room.price
-    rentPrice: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
+    rentPrice: { type: DataTypes.DECIMAL(15, 2), allowNull: true },
     
     // Đơn giá chốt riêng cho hợp đồng này
-    electricityPrice: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
-    waterPrice: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
-    internetPrice: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
-    cleaningPrice: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
+    electricityPrice: { type: DataTypes.DECIMAL(15, 2), allowNull: false },
+    waterPrice: { type: DataTypes.DECIMAL(15, 2), allowNull: false },
+    internetPrice: { type: DataTypes.DECIMAL(15, 2), defaultValue: 0 },
+    cleaningPrice: { type: DataTypes.DECIMAL(15, 2), defaultValue: 0 },
 
     // Chỉ số điện nước ban đầu
     initialElectricity: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },

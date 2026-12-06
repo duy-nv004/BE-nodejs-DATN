@@ -100,6 +100,7 @@ const mapLogToActivity = (log) => {
         UPDATE_PLAN_CONFIG: 'Cấu hình Gói cước',
     };
     return {
+        action: log.action,
         label: actionLabels[log.action] || log.action,
         sub: log.description,
         time: `Bởi: ${log.admin?.name || log.admin?.email || 'Hệ thống'} • ${new Date(log.createdAt).toLocaleString('vi-VN')}`,
@@ -277,6 +278,7 @@ exports.updateLandlordPlan = async (id, plan, adminId, billingCycle = 'monthly')
         }
 
         const cycle = billingCycle === 'annual' ? 'annual' : 'monthly';
+        landlord.quotaSelectionLocked = false;
         if (normalizedPlan === 'free') {
             landlord.plan = 'free';
             landlord.planExpiresAt = null;
@@ -312,6 +314,7 @@ exports.updateLandlordPlan = async (id, plan, adminId, billingCycle = 'monthly')
         }
 
         await landlord.save(txOpt);
+        await require('./planQuotaService').reconcileQuotaLocksForUser(landlord.id, normalizedPlan, { transaction: t, skipUserUpdate: true });
 
         const cancelNote = cancelledCount > 0 ? ` (Đã hủy ${cancelledCount} yêu cầu nâng cấp đang chờ)` : '';
         await AdminLog.create({
@@ -396,6 +399,15 @@ exports.updateLandlordStatus = async (arg1, arg2, arg3, arg4) => {
     landlord.status = normalizedStatus;
     landlord.lockReason = isLock ? trimmedReason : null;
     await landlord.save();
+    if (isLock) {
+        try {
+            const RefreshToken = require('../models/RefreshToken');
+            await RefreshToken.update(
+                { isRevoked: true, revokedReason: 'account_locked' },
+                { where: { userId: landlord.id, isRevoked: false } }
+            );
+        } catch {}
+    }
     await userCache.del(landlord.id);
     await cacheHelper.del(ADMIN_STATS_CACHE_KEY);
 
@@ -472,6 +484,29 @@ exports.updatePlan = async (planId, updates, adminId) => {
     await plan.save();
     await cacheHelper.del(`cache:plan:${plan.name}`);
     await cacheHelper.del(ADMIN_STATS_CACHE_KEY);
+
+    if (next.maxBuildings !== undefined || next.maxRoomsPerBuilding !== undefined) {
+        try {
+            const landlordRole = await Role.findOne({ where: { name: 'landlord' } });
+            if (landlordRole) {
+                const landlords = (await User.findAll({
+                    where: { roleId: landlordRole.id, plan: plan.name },
+                    attributes: ['id'],
+                })) || [];
+                const { reconcileQuotaLocksForUser } = require('./planQuotaService');
+                for (const l of landlords) {
+                    await reconcileQuotaLocksForUser(l.id, plan.name, { planOverride: plan }).catch((err) => {
+                        console.warn(`[adminService] reconcileQuotaLocksForUser(${l.id}, ${plan.name}) error:`, err?.message);
+                    });
+                }
+            }
+        } catch (err) {
+            if (!err?.name?.includes('Connection') && !err?.name?.includes('AccessDenied')) {
+                console.warn(`[adminService] reconcile landlords on plan ${plan.name} error:`, err?.message);
+            }
+        }
+    }
+
     await AdminLog.create({
         adminId,
         action: 'UPDATE_PLAN_CONFIG',
@@ -557,6 +592,11 @@ exports.getUpgradeRequests = async ({ page, pageSize, status } = {}) => {
 
     const { rows, count } = await PlanUpgradeRequest.findAndCountAll({
         where,
+        include: [{
+            model: User,
+            as: 'landlord',
+            attributes: ['id', 'name', 'email', 'phone']
+        }],
         order: [['createdAt', 'DESC']],
         limit: size,
         offset: (p - 1) * size,

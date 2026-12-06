@@ -197,7 +197,15 @@ exports.upgradeRequest = async (req, res) => {
         if (plan.name === 'free') {
             user.plan = 'free';
             user.planExpiresAt = null;
+            user.billingCycle = null;
+            user.planSource = null;
             await user.save();
+
+            // Khóa tài nguyên vượt hạn mức gói Free và xóa cache user ngay lập tức
+            const planQuotaService = require('../services/planQuotaService');
+            const userCache = require('../utils/userCache');
+            await planQuotaService.reconcileQuotaLocksForUser(user.id, 'free');
+            await userCache.del(user.id);
 
             // Người dùng đổi ý về gói Miễn Phí -> huỷ mọi yêu cầu nâng cấp đang chờ
             await PlanUpgradeRequest.update(
@@ -230,33 +238,16 @@ exports.upgradeRequest = async (req, res) => {
 
         const cycle = normalizeCycle(billingCycle);
 
-        // Đổi ý chọn gói/chu kỳ khác -> huỷ các yêu cầu chờ không còn liên quan
-        await PlanUpgradeRequest.update(
-            { status: 'cancelled' },
-            {
-                where: {
-                    landlordId: user.id,
-                    status: 'pending',
-                    [Op.or]: [{ planName: { [Op.ne]: plan.name } }, { billingCycle: { [Op.ne]: cycle } }]
-                }
-            }
-        );
-
-        // Tái sử dụng yêu cầu đang chờ nếu trùng gói + chu kỳ (tránh tạo trùng)
-        let upgradeRequest = await PlanUpgradeRequest.findOne({
-            where: { landlordId: user.id, planName: plan.name, billingCycle: cycle, status: 'pending' }
+        const planService = require('../services/planService');
+        const { request: upgradeRequest, reused } = await planService.createOrReuseUpgradeRequest({
+            landlordId: user.id,
+            planName: plan.name,
+            billingCycle: cycle,
+            amount,
+            transferCode: buildTransferCode(user.id, plan.name, cycle),
         });
 
-        if (!upgradeRequest) {
-            upgradeRequest = await PlanUpgradeRequest.create({
-                landlordId: user.id,
-                planName: plan.name,
-                billingCycle: cycle,
-                amount,
-                transferCode: buildTransferCode(user.id, plan.name, cycle),
-                status: 'pending'
-            });
-
+        if (!reused) {
             await notificationService.createNotification(
                 user.id,
                 "Đã ghi nhận yêu cầu nâng cấp gói dịch vụ",

@@ -7,8 +7,8 @@ const Room = sequelize.define(
   {
     id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
     roomNumber: { type: DataTypes.STRING, allowNull: false },
-    price: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
-    depositAmount: { type: DataTypes.DECIMAL(12, 2), allowNull: true, defaultValue: 0 },
+    price: { type: DataTypes.DECIMAL(15, 2), defaultValue: 0 },
+    depositAmount: { type: DataTypes.DECIMAL(15, 2), allowNull: true, defaultValue: 0 },
     capacity: { type: DataTypes.INTEGER, defaultValue: 2, allowNull: true, validate: { min: 1, max: 50 } },
     area: { type: DataTypes.DECIMAL(10, 2), defaultValue: 20, allowNull: true, validate: { min: 1 } },
     images: { type: DataTypes.TEXT, allowNull: true },
@@ -17,6 +17,11 @@ const Room = sequelize.define(
     status: {
       type: DataTypes.STRING,
       defaultValue: "empty",
+    },
+    isPlanLocked: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
     },
     buildingId: {
       type: DataTypes.INTEGER,

@@ -270,7 +270,7 @@ exports.createTenant = async (landlordId, { phone, password, name }) => {
         if (openContractCount > 0) {
             throw createError(409, 'Người thuê này đang có hợp đồng đang hiệu lực hoặc chờ ký ở phòng khác');
         }
-        if (!existingUser.ownerId) {
+        if (existingUser.ownerId !== landlordId) {
             existingUser.ownerId = landlordId;
             await existingUser.save();
         }
@@ -512,11 +512,14 @@ exports.forgotPassword = async ({ email } = {}) => {
     const otp = String(crypto.randomInt(100000, 1000000));
     user.resetPasswordToken = hashResetOtp(otp);
     user.resetPasswordExpiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
+    user.resetPasswordAttempts = 0;
     await user.save();
 
     await emailService.sendPasswordResetOtpEmail(user.email, user.name, otp);
     return { message: genericMsg };
 };
+
+const MAX_RESET_OTP_ATTEMPTS = 5;
 
 exports.resetPassword = async ({ email, otp, newPassword } = {}) => {
     const cleanEmail = validateEmail(email, { required: true });
@@ -538,12 +541,23 @@ exports.resetPassword = async ({ email, otp, newPassword } = {}) => {
     const expectedHash = Buffer.from(user.resetPasswordToken, 'hex');
     const actualHash = Buffer.from(hashResetOtp(cleanOtp), 'hex');
     if (expectedHash.length !== actualHash.length || !crypto.timingSafeEqual(expectedHash, actualHash)) {
-        throw createError(400, 'Mã OTP không chính xác');
+        const nextAttempts = Number(user.resetPasswordAttempts || 0) + 1;
+        user.resetPasswordAttempts = nextAttempts;
+        if (nextAttempts >= MAX_RESET_OTP_ATTEMPTS) {
+            user.resetPasswordToken = null;
+            user.resetPasswordExpiresAt = null;
+            user.resetPasswordAttempts = 0;
+            await user.save();
+            throw createError(400, 'Bạn đã nhập sai OTP quá 5 lần. Mã OTP đã bị vô hiệu hóa, vui lòng yêu cầu mã mới.');
+        }
+        await user.save();
+        throw createError(400, `Mã OTP không chính xác (còn ${MAX_RESET_OTP_ATTEMPTS - nextAttempts} lần thử)`);
     }
 
     user.password = cleanPassword;
     user.resetPasswordToken = null;
     user.resetPasswordExpiresAt = null;
+    user.resetPasswordAttempts = 0;
     user.tokenVersion = Number(user.tokenVersion || 0) + 1;
     await user.save();
 

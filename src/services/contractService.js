@@ -186,6 +186,7 @@ exports.createContract = async (landlordId, data, files = {}) => {
     if (!room || room.building.landlordId !== landlordId) {
         throw createError(404, 'Phòng trọ không tồn tại hoặc bạn không có quyền gán hợp đồng');
     }
+    require('./planQuotaService').assertRoomNotPlanLocked(room, room.building);
 
     let linkedBooking = null;
     if (!isBlank(bookingId)) {
@@ -899,6 +900,7 @@ exports.renewContract = async (landlordId, id, data) => {
     if (!oldContract || oldContract.room.building.landlordId !== landlordId) {
         throw createError(404, 'Hợp đồng không tồn tại hoặc bạn không có quyền thao tác');
     }
+    require('./planQuotaService').assertRoomNotPlanLocked(oldContract.room, oldContract.room.building);
     if (oldContract.status !== 'active') {
         throw createError(400, 'Chỉ có thể gia hạn hợp đồng đang hoạt động (active)');
     }
