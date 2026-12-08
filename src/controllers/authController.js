@@ -239,14 +239,15 @@ exports.upgradeRequest = async (req, res) => {
         const cycle = normalizeCycle(billingCycle);
 
         const planService = require('../services/planService');
-        const { request: upgradeRequest, reused } = await planService.createOrReuseUpgradeRequest({
+        const upgradeRequest = await planService.createOrReuseUpgradeRequest({
             landlordId: user.id,
-            planName: plan.name,
+            plan,
             billingCycle: cycle,
-            amount,
-            transferCode: buildTransferCode(user.id, plan.name, cycle),
         });
 
+        const reused = Boolean(
+            upgradeRequest?.createdAt && (Date.now() - new Date(upgradeRequest.createdAt).getTime() > 5000)
+        );
         if (!reused) {
             await notificationService.createNotification(
                 user.id,
