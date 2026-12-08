@@ -2,6 +2,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const storageService = require('../services/storageService');
 
 if (!fs.existsSync('./uploads')) fs.mkdirSync('./uploads');
 
@@ -15,6 +16,13 @@ if (!fs.existsSync('./uploads/support')) fs.mkdirSync('./uploads/support', { rec
 if (!fs.existsSync('./uploads/cccd')) fs.mkdirSync('./uploads/cccd', { recursive: true });
 // Ảnh phòng trọ công khai: lưu tại uploads/rooms/, phục vụ qua /api/public/room-images/:filename (tối đa 5 ảnh/phòng)
 if (!fs.existsSync('./uploads/rooms')) fs.mkdirSync('./uploads/rooms', { recursive: true });
+
+const fileFilter = (req, file, cb) => {
+    if (!ALLOWED_MIME_TYPES.includes(file.mimetype)) {
+        return cb(new Error('Chỉ chấp nhận ảnh định dạng JPG, PNG hoặc WEBP.'));
+    }
+    cb(null, true);
+};
 
 const makeUpload = (dir, maxFiles = 2) => multer({
     storage: multer.diskStorage({
@@ -30,17 +38,61 @@ const makeUpload = (dir, maxFiles = 2) => multer({
         fileSize: 5 * 1024 * 1024,
         files: maxFiles
     },
-    fileFilter: (req, file, cb) => {
-        if (!ALLOWED_MIME_TYPES.includes(file.mimetype)) {
-            return cb(new Error('Chỉ chấp nhận ảnh định dạng JPG, PNG hoặc WEBP.'));
-        }
-        cb(null, true);
-    }
+    fileFilter
 });
 
+const wrapCloudinary = (multerInstance, folder) => {
+    const handle = (mw) => (req, res, next) => {
+        mw(req, res, async (err) => {
+            if (err) return next(err);
+            try {
+                const list = [];
+                if (req.file) list.push(req.file);
+                if (Array.isArray(req.files)) list.push(...req.files);
+                else if (req.files && typeof req.files === 'object') {
+                    Object.values(req.files).forEach((arr) => {
+                        if (Array.isArray(arr)) list.push(...arr);
+                    });
+                }
+                await Promise.all(
+                    list.map(async (file) => {
+                        const uploaded = await storageService.uploadBufferToCloudinary(file.buffer, folder);
+                        file.filename = uploaded.secureUrl;
+                        file.path = uploaded.secureUrl;
+                        file.cloudinaryPublicId = uploaded.publicId;
+                    })
+                );
+                next();
+            } catch (uploadErr) {
+                next(uploadErr);
+            }
+        });
+    };
+    return {
+        single: (field) => handle(multerInstance.single(field)),
+        array: (field, maxCount) => handle(multerInstance.array(field, maxCount)),
+        fields: (fieldsConfig) => handle(multerInstance.fields(fieldsConfig)),
+    };
+};
+
+const makePersistentUpload = (dir, folder, maxFiles = 2) => {
+    if (!storageService.isCloudinaryEnabled()) {
+        return makeUpload(dir, maxFiles);
+    }
+    const memUpload = multer({
+        storage: multer.memoryStorage(),
+        limits: {
+            fileSize: 5 * 1024 * 1024,
+            files: maxFiles
+        },
+        fileFilter
+    });
+    return wrapCloudinary(memUpload, folder);
+};
+
 const upload = makeUpload('uploads/');
-upload.support = makeUpload('uploads/support/');
-upload.cccd = makeUpload('uploads/cccd/');
-upload.rooms = makeUpload('uploads/rooms/', 5);
+upload.support = makePersistentUpload('uploads/support/', 'support');
+upload.cccd = makePersistentUpload('uploads/cccd/', 'cccd');
+upload.rooms = makePersistentUpload('uploads/rooms/', 'rooms', 5);
 
 module.exports = upload;

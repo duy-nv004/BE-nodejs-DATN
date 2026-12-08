@@ -49,7 +49,10 @@ const app = express();
 
 // Helmet đặt các header bảo mật cơ bản. Tắt contentSecurityPolicy vì đây là API
 // thuần JSON, không phục vụ HTML — CSP ở đây không có tác dụng và dễ gây nhiễu.
-app.use(helmet({ contentSecurityPolicy: false }));
+app.use(helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' }
+}));
 
 const { corsOriginValidator } = require('./src/utils/cors');
 

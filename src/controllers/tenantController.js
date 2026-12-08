@@ -109,12 +109,16 @@ exports.rejectContract = async (req, res) => {
 exports.createSupportRequest = async (req, res) => {
     const files = req.files || [];
     try {
-        const images = files.map(f => 'uploads/support/' + f.filename);
+        const images = files.map(f => (/^https?:\/\//i.test(f.filename) ? f.filename : 'uploads/support/' + f.filename));
         const result = await supportService.createTenantRequest(req.user.id, { ...req.body, images });
         res.status(201).json({ message: 'Tạo yêu cầu hỗ trợ thành công', data: result });
     } catch (err) {
         // Không lưu được yêu cầu thì xóa ảnh vừa upload để không để lại file mồ côi
-        files.forEach(f => fs.unlink(f.path, () => {}));
+        files.forEach(f => {
+            if (f.path && !/^https?:\/\//i.test(f.path)) {
+                fs.unlink(f.path, () => {});
+            }
+        });
         res.status(err.statusCode || 500).json({ message: err.message });
     }
 };
