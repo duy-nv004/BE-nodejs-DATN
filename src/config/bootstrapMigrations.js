@@ -165,8 +165,10 @@ const runBootstrapMigrations = async (sequelize) => {
   );
   await sequelize.query(
     "UPDATE Invoices i JOIN Contracts c ON c.id = i.contractId "
-    + "SET i.dueDate = DATE_ADD(MAKEDATE(i.year, 1), INTERVAL (i.month - 1) MONTH) "
-    + "+ INTERVAL (LEAST(COALESCE(c.paymentDay, 30), DAY(LAST_DAY(DATE_ADD(MAKEDATE(i.year, 1), INTERVAL (i.month - 1) MONTH)))) - 1) DAY "
+    + "SET i.dueDate = DATE_ADD("
+    + "DATE_ADD(MAKEDATE(i.year, 1), INTERVAL (i.month - 1) MONTH), "
+    + "INTERVAL (LEAST(COALESCE(c.paymentDay, 30), DAY(LAST_DAY(DATE_ADD(MAKEDATE(i.year, 1), INTERVAL (i.month - 1) MONTH)))) - 1) DAY"
+    + ") "
     + "WHERE i.dueDate IS NULL"
   );
 
