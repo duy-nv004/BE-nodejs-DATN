@@ -24,7 +24,7 @@ const {
 const { getLandlordBookings, updateBookingStatus } = require('../controllers/publicController');
 const { protect, authorize } = require('../middleware/authMiddleware');
 const { checkBuildingLimit, checkRoomLimit } = require('../middleware/checkLimit');
-const { updateRoomReadings, checkMeterAnomaly } = require('../controllers/meterController');
+const { updateRoomReadings, checkMeterAnomaly, notifyTenantsMeterReading } = require('../controllers/meterController');
 const upload = require('../middleware/upload');
 
 const uploadRoomImages = (req, res, next) =>
@@ -66,6 +66,7 @@ router.delete('/rooms/:id', deleteRoom);
 // 3. Chốt số điện nước
 router.post('/meter-readings/sync', updateRoomReadings);
 router.post('/meter-readings/check-anomaly', checkMeterAnomaly);
+router.post('/meter-readings/notify-telegram', notifyTenantsMeterReading);
 
 // 4. Quản lý khách thuê (Tenants)
 router.get('/tenants', getTenants);

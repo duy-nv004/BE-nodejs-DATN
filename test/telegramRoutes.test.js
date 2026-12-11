@@ -252,7 +252,7 @@ describe('Mục lục lệnh, menu nút bấm và lệnh slash theo từng vai t
         assert.match(msgCall.payload.text, /\/help/);
 
         const buttons = msgCall.payload.reply_markup.inline_keyboard.flat().map(b => b.callback_data);
-        assert.deepEqual(buttons, ['landlord_revenue', 'landlord_rooms', 'landlord_pending_issues', 'show_help']);
+        assert.deepEqual(buttons, ['landlord_revenue', 'landlord_rooms', 'landlord_pending_issues', 'landlord_notify_meter', 'show_help']);
 
         const cmdCall = calls.find(c => c.url.includes('/setMyCommands'));
         assert.ok(cmdCall, 'Phải gọi setMyCommands cho chat_id vừa liên kết');

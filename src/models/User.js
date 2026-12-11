@@ -45,6 +45,10 @@ const User = sequelize.define('User', {
     cccd: { type: DataTypes.STRING, allowNull: true, ...piiField('cccd') },
     dob: { type: DataTypes.STRING, allowNull: true },
     hometown: { type: DataTypes.TEXT, allowNull: true },
+    // Tài khoản ngân hàng nhận tiền của chủ nhà (dùng sinh mã VietQR hóa đơn)
+    bankId: { type: DataTypes.STRING(50), allowNull: true },
+    bankAccount: { type: DataTypes.STRING(50), allowNull: true },
+    bankAccountName: { type: DataTypes.STRING(150), allowNull: true },
     status: { type: DataTypes.ENUM('active', 'locked'), defaultValue: 'active' },
     // Lý do admin khóa tài khoản (A2), hiển thị khi đăng nhập bị chặn
     lockReason: { type: DataTypes.STRING(500), allowNull: true },

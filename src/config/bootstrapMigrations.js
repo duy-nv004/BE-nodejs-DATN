@@ -58,15 +58,16 @@ const runBootstrapMigrations = async (sequelize) => {
     }
   }
 
-  // Tự động dọn dẹp các cột cấu hình ngân hàng cũ của chủ trọ nếu còn tồn tại
-  for (const oldCol of ['bankId', 'bankAccount', 'bankAccountName']) {
-    if (tableDefinition[oldCol]) {
-      try {
-        await queryInterface.removeColumn('Users', oldCol);
-        console.log(`🗑️ Đã xóa cột cũ ${oldCol} khỏi bảng Users`);
-      } catch (e) {
-        // bỏ qua nếu đã xóa
-      }
+  // Thêm các cột cấu hình ngân hàng nhận tiền cho chủ nhà nếu chưa có
+  const bankCols = {
+    bankId: { type: DT.STRING(50), allowNull: true },
+    bankAccount: { type: DT.STRING(50), allowNull: true },
+    bankAccountName: { type: DT.STRING(150), allowNull: true },
+  };
+  for (const [col, def] of Object.entries(bankCols)) {
+    if (!tableDefinition[col]) {
+      await queryInterface.addColumn('Users', col, def);
+      console.log(`📁 Thêm cột ${col} vào bảng Users thành công!`);
     }
   }
 

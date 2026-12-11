@@ -300,7 +300,7 @@ exports.createTenant = async (landlordId, { phone, password, name }) => {
     };
 };
 
-exports.updateProfile = async (userId, { name, email, phone, cccd, dob, hometown }) => {
+exports.updateProfile = async (userId, { name, email, phone, cccd, dob, hometown, bankId, bankAccount, bankAccountName }) => {
     const user = await User.findByPk(userId);
     if (!user) {
         throw createError(404, 'Người dùng không tồn tại');
@@ -329,6 +329,9 @@ exports.updateProfile = async (userId, { name, email, phone, cccd, dob, hometown
     if (cccd !== undefined) user.cccd = cccd;
     if (dob !== undefined) user.dob = dob;
     if (hometown !== undefined) user.hometown = hometown;
+    if (bankId !== undefined) user.bankId = bankId ? String(bankId).trim().toUpperCase() : null;
+    if (bankAccount !== undefined) user.bankAccount = bankAccount ? String(bankAccount).trim() : null;
+    if (bankAccountName !== undefined) user.bankAccountName = bankAccountName ? String(bankAccountName).trim().toUpperCase() : null;
 
     await user.save();
     return {
@@ -339,7 +342,10 @@ exports.updateProfile = async (userId, { name, email, phone, cccd, dob, hometown
         cccd: user.cccd,
         dob: user.dob,
         hometown: user.hometown,
-        telegramChatId: user.telegramChatId
+        telegramChatId: user.telegramChatId,
+        bankId: user.bankId,
+        bankAccount: user.bankAccount,
+        bankAccountName: user.bankAccountName
     };
 };
 
@@ -469,7 +475,7 @@ exports.logoutUser = async (rawRefreshToken) => {
 
 exports.getProfile = async (userId) => {
     const user = await User.findByPk(userId, {
-        attributes: ['id', 'name', 'email', 'phone', 'cccd', 'dob', 'hometown', 'plan', 'planExpiresAt', 'telegramChatId']
+        attributes: ['id', 'name', 'email', 'phone', 'cccd', 'dob', 'hometown', 'plan', 'planExpiresAt', 'telegramChatId', 'bankId', 'bankAccount', 'bankAccountName']
     });
     if (!user) {
         throw createError(404, 'Người dùng không tồn tại');

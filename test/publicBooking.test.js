@@ -575,4 +575,80 @@ describe('Contract Hand-off & Tenant Registration', () => {
         assert.equal(res.phone, '0912345678');
         assert.ok(res.token);
     });
+
+    test('buildDepositPaymentInfo dùng tài khoản ngân hàng của chủ trọ nếu đã cấu hình, ngược lại fallback systemBank', () => {
+        const customPayment = bookingService.buildDepositPaymentInfo(99, 5, 2500000, {
+            id: 5,
+            name: 'Chủ trọ A',
+            bankId: 'VCB',
+            bankAccount: '1020304050',
+            bankAccountName: 'TRAN VAN A'
+        });
+        assert.equal(customPayment.bankId, 'VCB');
+        assert.equal(customPayment.bankAccount, '1020304050');
+        assert.equal(customPayment.bankName, 'TRAN VAN A');
+        assert.ok(customPayment.qrCodeUrl.includes('bank=VCB'));
+        assert.ok(customPayment.qrCodeUrl.includes('acc=1020304050'));
+
+        const { systemBank } = require('../src/utils/bank');
+        const fallbackPayment = bookingService.buildDepositPaymentInfo(99, 5, 2500000, null);
+        const sys = systemBank();
+        assert.equal(fallbackPayment.bankId, sys.bankId);
+        assert.equal(fallbackPayment.bankAccount, sys.bankAccount);
+        assert.ok(fallbackPayment.qrCodeUrl.includes(`bank=${encodeURIComponent(sys.bankId)}`));
+    });
+
+    test('createPublicBooking & getPublicBookingStatus sinh QR đặt cọc theo tài khoản của chủ trọ', async () => {
+        stub(sequelize, 'transaction', async (cb) => cb({ LOCK: { UPDATE: 'UPDATE' } }));
+        stub(Room, 'findByPk', async () => makeRecord({
+            id: 2,
+            roomNumber: '202',
+            status: 'empty',
+            price: 3000000,
+            depositAmount: 3000000,
+            building: { id: 10, name: 'Nhà Trọ A', landlordId: 5 }
+        }));
+        stub(RoomBooking, 'findOne', async () => null);
+        stub(User, 'findOne', async () => ({ id: 88, name: 'Khách B', phone: '0912345678', status: 'active', roleData: { name: 'tenant' }, save: async () => {} }));
+        stub(User, 'findByPk', async (id) => (id === 5 ? {
+            id: 5,
+            name: 'Chủ trọ A',
+            bankId: 'TCB',
+            bankAccount: '190333444555',
+            bankAccountName: 'CHU TRO A'
+        } : null));
+        stub(RoomBooking, 'create', async (data) => makeRecord({ id: 777, ...data }));
+        stub(notificationService, 'createNotification', async () => ({}));
+
+        const created = await bookingService.createPublicBooking({
+            roomId: 2,
+            type: 'deposit',
+            guestName: 'Khách B',
+            guestPhone: '0912345678'
+        });
+
+        assert.equal(created.payment.bankId, 'TCB');
+        assert.equal(created.payment.bankAccount, '190333444555');
+        assert.equal(created.payment.bankName, 'CHU TRO A');
+        assert.ok(created.payment.qrCodeUrl.includes('bank=TCB'));
+        assert.ok(created.payment.qrCodeUrl.includes('acc=190333444555'));
+
+        stub(RoomBooking, 'findByPk', async () => ({
+            id: 777,
+            landlordId: 5,
+            type: 'deposit',
+            status: 'pending',
+            paymentStatus: 'unpaid',
+            depositAmount: 3000000,
+            transferCode: 'COC 777 LL 5',
+            lookupToken: 'tok-secret',
+            room: { id: 2, roomNumber: '202' },
+            building: { id: 10, name: 'Nhà Trọ A' }
+        }));
+
+        const statusDto = await bookingService.getPublicBookingStatus(777, 'tok-secret');
+        assert.equal(statusDto.payment.bankId, 'TCB');
+        assert.equal(statusDto.payment.bankAccount, '190333444555');
+        assert.ok(statusDto.payment.qrCodeUrl.includes('bank=TCB'));
+    });
 });

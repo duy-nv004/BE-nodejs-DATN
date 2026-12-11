@@ -5,6 +5,7 @@ const Contract = require("../models/Contract");
 const Room = require("../models/Room");
 const Building = require("../models/Building");
 const Invoice = require("../models/Invoice");
+const MeterReading = require("../models/MeterReading");
 const SupportRequest = require("../models/SupportRequest");
 const PlanUpgradeRequest = require("../models/PlanUpgradeRequest");
 const SePayEvent = require("../models/SePayEvent");
@@ -12,6 +13,8 @@ const LandlordTicket = require("../models/LandlordTicket");
 const axios = require("axios");
 const supportService = require("../services/supportService");
 const invoiceService = require("../services/invoiceService");
+const meterService = require("../services/meterService");
+const aiService = require("../services/aiService");
 const { getRedisClient } = require("../config/redis");
 
 const escMd = (text) =>
@@ -107,6 +110,7 @@ const ROLE_COMMANDS = {
     { command: "doanhthu", description: "Xem doanh thu tháng hiện tại" },
     { command: "phongtrong", description: "Thống kê phòng trống" },
     { command: "suco", description: "Sự cố chờ xử lý" },
+    { command: "nhacchotso", description: "Nhắc khách chụp số điện nước" },
     { command: "help", description: "Xem mục lục lệnh Chủ nhà" }
   ],
   tenant: [
@@ -151,6 +155,7 @@ const getRoleGuideText = (roleName) => {
       `- /doanhthu — Xem doanh thu tháng này\n` +
       `- /phongtrong — Thống kê phòng trống\n` +
       `- /suco — Xem sự cố đang chờ xử lý\n` +
+      `- /nhacchotso — Nhắc khách chụp ảnh đồng hồ điện nước\n` +
       `- /help — Xem lại mục lục lệnh`
     );
   }
@@ -190,6 +195,9 @@ const getMenuMarkup = (roleName) => {
         ],
         [
           { text: "🔧 Sự cố chờ xử lý", callback_data: "landlord_pending_issues" },
+          { text: "📸 Nhắc chốt số Đ/N", callback_data: "landlord_notify_meter" }
+        ],
+        [
           { text: "❓ Mục lục lệnh", callback_data: "show_help" }
         ]
       ]
@@ -452,6 +460,123 @@ exports.handleWebhook = async (req, res) => {
             cancelMarkup
           );
         }
+
+        // --- KHÁCH THUÊ CHỌN GỬI ẢNH ĐỒNG HỒ ĐIỆN / NƯỚC ---
+        else if (callbackData.startsWith("tenant_meter_electricity_") || callbackData.startsWith("tenant_meter_water_")) {
+          const isElec = callbackData.startsWith("tenant_meter_electricity_");
+          const meterType = isElec ? "electricity" : "water";
+          const prefix = isElec ? "tenant_meter_electricity_" : "tenant_meter_water_";
+          const rest = callbackData.slice(prefix.length);
+          const [roomIdStr, period] = rest.split("_");
+          const roomId = Number(roomIdStr);
+
+          const contract = await Contract.findOne({
+            where: { tenantId: user.id, roomId, status: 'active' },
+            include: [{ model: Room, as: 'room' }]
+          });
+          if (!contract) {
+            await sendTelegramMessage(chatId, "⚠️ Bạn không có hợp đồng đang hiệu lực cho phòng này.");
+            return res.status(200).send("OK");
+          }
+
+          await setSession(chatId.toString(), {
+            userId: user.id,
+            roomId,
+            meterType,
+            period: period || meterService.resolvePeriod(),
+            step: 'WAITING_METER_PHOTO'
+          });
+
+          const label = isElec ? 'điện' : 'nước';
+          await sendTelegramMessage(
+            chatId,
+            `📸 Vui lòng gửi **ảnh đồng hồ ${label}** rõ số cho Phòng **${escMd(contract.room?.roomNumber || roomId)}** (kỳ ${period}):`,
+            { inline_keyboard: [[{ text: "❌ Hủy bỏ", callback_data: "cancel_action" }]] }
+          );
+        }
+
+        // --- XÁC NHẬN LƯU CHỈ SỐ AI OCR ĐỌC ĐƯỢC ---
+        else if (callbackData.startsWith("tenant_meter_confirm_")) {
+          const rest = callbackData.slice("tenant_meter_confirm_".length);
+          const [roomIdStr, meterType, period, valueStr] = rest.split("_");
+          await deleteSession(chatId.toString());
+          await saveTenantMeterReadingAndAutoInvoice({
+            chatId,
+            user,
+            roomId: Number(roomIdStr),
+            meterType,
+            period,
+            value: Number(valueStr)
+          });
+        }
+
+        // --- KHÁCH CHỌN NHẬP TAY CHỈ SỐ ---
+        else if (callbackData.startsWith("tenant_meter_manual_")) {
+          const rest = callbackData.slice("tenant_meter_manual_".length);
+          const [roomIdStr, meterType, period] = rest.split("_");
+          await setSession(chatId.toString(), {
+            userId: user.id,
+            roomId: Number(roomIdStr),
+            meterType,
+            period,
+            step: 'WAITING_METER_MANUAL'
+          });
+          const label = meterType === 'electricity' ? 'điện' : 'nước';
+          await sendTelegramMessage(
+            chatId,
+            `✏️ Vui lòng nhập chỉ số **${label}** bằng số nguyên (VD: 1250):`,
+            { inline_keyboard: [[{ text: "❌ Hủy bỏ", callback_data: "cancel_action" }]] }
+          );
+        }
+
+        // --- KHÁCH BÁO ĐÃ CHUYỂN KHOẢN / CHỌN TIỀN MẶT ---
+        else if (callbackData.startsWith("tenant_paid_bank_") || callbackData.startsWith("tenant_paid_cash_")) {
+          const isBank = callbackData.startsWith("tenant_paid_bank_");
+          const invoiceId = Number(callbackData.slice(isBank ? "tenant_paid_bank_".length : "tenant_paid_cash_".length));
+          const method = isBank ? 'bank_transfer' : 'cash';
+          const methodLabel = isBank ? 'Chuyển khoản' : 'Tiền mặt';
+
+          const invoice = await Invoice.findByPk(invoiceId, {
+            include: [
+              { model: Contract, as: 'contract', include: [{ model: User, as: 'tenant' }] },
+              { model: Room, as: 'roomDetails', include: [{ model: Building, as: 'building', include: [{ model: User, as: 'landlord' }] }] }
+            ]
+          });
+
+          if (!invoice || invoice.contract?.tenantId !== user.id) {
+            await sendTelegramMessage(chatId, "⚠️ Không tìm thấy hóa đơn hợp lệ của bạn.");
+            return res.status(200).send("OK");
+          }
+          if (invoice.isPaid) {
+            await sendTelegramMessage(chatId, "✅ Hóa đơn này đã được xác nhận thanh toán trước đó.");
+            return res.status(200).send("OK");
+          }
+
+          await sendTelegramMessage(chatId, `⏳ Đã gửi thông báo thanh toán (**${methodLabel}**) đến chủ trọ. Vui lòng chờ chủ trọ kiểm tra và xác nhận!`);
+
+          const landlordChatId = invoice.roomDetails?.building?.landlord?.telegramChatId;
+          if (landlordChatId) {
+            const roomNum = invoice.roomDetails?.roomNumber || '';
+            const tenantName = invoice.contract?.tenant?.name || user.name || 'Khách thuê';
+            const totalStr = Number(invoice.totalAmount || 0).toLocaleString('vi-VN');
+            const landlordMsg =
+              `💰 **KHÁCH BÁO THANH TOÁN HÓA ĐƠN**\n` +
+              `----------------------------------\n` +
+              `🏠 **Phòng:** ${escMd(roomNum)}\n` +
+              `👤 **Khách thuê:** ${escMd(tenantName)}\n` +
+              `📅 **Kỳ:** ${invoice.month}/${invoice.year}\n` +
+              `💵 **Số tiền:** ${totalStr} VNĐ\n` +
+              `💳 **Hình thức:** ${methodLabel}\n\n` +
+              `Vui lòng kiểm tra và xác nhận trạng thái hóa đơn:`;
+
+            await sendTelegramMessage(landlordChatId, landlordMsg, {
+              inline_keyboard: [[
+                { text: "✅ Xác nhận đã nhận tiền", callback_data: `landlord_invoice_confirm_${invoice.id}_${method}` },
+                { text: "❌ Chưa nhận được", callback_data: `landlord_invoice_reject_${invoice.id}` }
+              ]]
+            });
+          }
+        }
       }
 
       // --- XỬ LÝ HÀNH ĐỘNG CỦA CHỦ NHÀ ---
@@ -529,6 +654,63 @@ exports.handleWebhook = async (req, res) => {
             await sendTelegramMessage(chatId, `🔧 **SỰ CỐ CHỜ XỬ LÝ (${issues.length})**\n----------------------------------\n${lines.join('\n')}`);
           }
         }
+
+        else if (callbackData === "landlord_notify_meter") {
+          const result = await meterService.notifyTenantsMeterReading(user.id);
+          await sendTelegramMessage(
+            chatId,
+            `📸 **ĐÃ GỬI NHẮC CHỐT SỐ KỲ ${result.period}**\n` +
+            `- Đã gửi Telegram: **${result.sentCount}** phòng\n` +
+            `- Chưa liên kết Telegram: **${result.skippedCount}** phòng`
+          );
+        }
+      }
+
+      // --- CHỦ NHÀ XÁC NHẬN / TỪ CHỐI THANH TOÁN HÓA ĐƠN ---
+      if (callbackData.startsWith("landlord_invoice_confirm_") || callbackData.startsWith("landlord_invoice_reject_")) {
+        if (roleName !== "landlord") {
+          await sendTelegramMessage(chatId, "⚠️ Bạn không có quyền xác nhận thanh toán hóa đơn.");
+          return res.status(200).send("OK");
+        }
+        const isConfirm = callbackData.startsWith("landlord_invoice_confirm_");
+        const rest = callbackData.slice(isConfirm ? "landlord_invoice_confirm_".length : "landlord_invoice_reject_".length);
+        const firstSep = rest.indexOf("_");
+        const invoiceId = Number(firstSep === -1 ? rest : rest.slice(0, firstSep));
+        const paymentMethod = firstSep === -1 ? 'cash' : rest.slice(firstSep + 1);
+
+        const invoice = await Invoice.findByPk(invoiceId, {
+          include: [
+            { model: Contract, as: 'contract', include: [{ model: User, as: 'tenant' }] },
+            { model: Room, as: 'roomDetails', include: [{ model: Building, as: 'building' }] }
+          ]
+        });
+
+        if (!invoice || invoice.roomDetails?.building?.landlordId !== user.id) {
+          await sendTelegramMessage(chatId, "❌ Hóa đơn không tồn tại hoặc không thuộc quyền quản lý của bạn.");
+          return res.status(200).send("OK");
+        }
+
+        const tenantChatId = invoice.contract?.tenant?.telegramChatId;
+        const roomNum = invoice.roomDetails?.roomNumber || '';
+
+        if (isConfirm) {
+          try {
+            await invoiceService.updatePaymentStatus(invoiceId, { isPaid: true, paymentMethod }, user.id);
+          } catch (err) {
+            await sendTelegramMessage(chatId, `❌ ${err.statusCode ? err.message : 'Không thể xác nhận thanh toán.'}`);
+            return res.status(200).send("OK");
+          }
+          await sendTelegramMessage(chatId, `✅ Đã xác nhận hóa đơn tháng ${invoice.month}/${invoice.year} phòng **${escMd(roomNum)}** đã thanh toán.`);
+          if (tenantChatId) {
+            await sendTelegramMessage(tenantChatId, `🎉 Hóa đơn tháng ${invoice.month}/${invoice.year} (Phòng ${escMd(roomNum)}) của bạn đã được chủ trọ xác nhận thanh toán thành công!`);
+          }
+        } else {
+          await sendTelegramMessage(chatId, `ℹ️ Đã ghi nhận chưa nhận được tiền cho hóa đơn tháng ${invoice.month}/${invoice.year} phòng **${escMd(roomNum)}**.`);
+          if (tenantChatId) {
+            await sendTelegramMessage(tenantChatId, `⚠️ Chủ trọ thông báo chưa nhận được thanh toán cho hóa đơn tháng ${invoice.month}/${invoice.year} (Phòng ${escMd(roomNum)}). Vui lòng kiểm tra lại hoặc liên hệ chủ trọ.`);
+          }
+        }
+        return res.status(200).send("OK");
       }
 
       // --- XỬ LÝ HÀNH ĐỘNG CỦA QUẢN TRỊ VIÊN ---
@@ -660,7 +842,69 @@ exports.handleWebhook = async (req, res) => {
       return res.status(200).send("OK");
     }
 
-    // 2. XỬ LÝ TIN NHẮN VĂN BẢN ĐẾN (MESSAGE)
+    // 2. XỬ LÝ ẢNH ĐỒNG HỒ ĐIỆN NƯỚC DO NGƯỜI THUÊ GỬI LÊN (PHOTO)
+    if (message && Array.isArray(message.photo) && message.photo.length > 0) {
+      const chatId = message.chat.id;
+      const session = await getSession(chatId.toString());
+      if (!session || session.step !== 'WAITING_METER_PHOTO') {
+        await sendTelegramMessage(chatId, "ℹ️ Vui lòng bấm nút **Gửi ảnh đồng hồ điện/nước** trước khi gửi ảnh.");
+        return res.status(200).send("OK");
+      }
+
+      const user = await User.findOne({
+        where: { telegramChatId: chatId.toString() },
+        include: { model: Role, as: 'roleData' }
+      });
+      if (!user) {
+        await sendTelegramMessage(chatId, "⚠️ Tài khoản Telegram của bạn chưa được liên kết.");
+        return res.status(200).send("OK");
+      }
+
+      try {
+        const largestPhoto = message.photo[message.photo.length - 1];
+        const token = process.env.TELEGRAM_BOT_TOKEN;
+        const fileMeta = await axios.get(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(largestPhoto.file_id)}`);
+        const filePath = fileMeta?.data?.result?.file_path;
+        if (!filePath) throw new Error('Không lấy được file_path từ Telegram');
+
+        const fileResp = await axios.get(`https://api.telegram.org/file/bot${token}/${filePath}`, { responseType: 'arraybuffer' });
+        const buffer = Buffer.from(fileResp.data);
+        const ocr = await aiService.readMeterFromImage(buffer, 'image/jpeg');
+        const detectedValue = ocr?.value;
+
+        if (detectedValue == null || Number.isNaN(Number(detectedValue))) {
+          await sendTelegramMessage(
+            chatId,
+            "⚠️ AI chưa đọc rõ số trên ảnh. Bạn có thể gửi lại ảnh rõ hơn hoặc bấm nút bên dưới để nhập tay:",
+            { inline_keyboard: [[{ text: "✏️ Nhập lại bằng tay", callback_data: `tenant_meter_manual_${session.roomId}_${session.meterType}_${session.period}` }]] }
+          );
+          return res.status(200).send("OK");
+        }
+
+        const label = session.meterType === 'electricity' ? 'điện' : 'nước';
+        const unit = session.meterType === 'electricity' ? 'kWh' : 'm³';
+        await sendTelegramMessage(
+          chatId,
+          `🤖 AI đọc được chỉ số **${label}**: **${detectedValue} ${unit}**.\nVui lòng xác nhận để lưu cho kỳ **${session.period}**:`,
+          {
+            inline_keyboard: [[
+              { text: "✅ Xác nhận lưu số", callback_data: `tenant_meter_confirm_${session.roomId}_${session.meterType}_${session.period}_${Math.round(Number(detectedValue))}` },
+              { text: "✏️ Nhập lại bằng tay", callback_data: `tenant_meter_manual_${session.roomId}_${session.meterType}_${session.period}` }
+            ]]
+          }
+        );
+      } catch (err) {
+        console.error('[telegramController] Lỗi OCR ảnh Telegram:', err.message);
+        await sendTelegramMessage(
+          chatId,
+          "❌ Không thể đọc ảnh đồng hồ lúc này. Vui lòng thử gửi lại ảnh hoặc nhập bằng tay:",
+          { inline_keyboard: [[{ text: "✏️ Nhập lại bằng tay", callback_data: `tenant_meter_manual_${session.roomId}_${session.meterType}_${session.period}` }]] }
+        );
+      }
+      return res.status(200).send("OK");
+    }
+
+    // 3. XỬ LÝ TIN NHẮN VĂN BẢN ĐẾN (MESSAGE)
     if (message && message.text) {
       const chatId = message.chat.id;
       const text = message.text.trim();
@@ -760,6 +1004,7 @@ exports.handleWebhook = async (req, res) => {
         "/doanhthu": { role: "landlord", callbackData: "landlord_revenue" },
         "/phongtrong": { role: "landlord", callbackData: "landlord_rooms" },
         "/suco": { role: "landlord", callbackData: "landlord_pending_issues" },
+        "/nhacchotso": { role: "landlord", callbackData: "landlord_notify_meter" },
         "/hoadon": { role: "tenant", callbackData: "tenant_invoice" },
         "/hopdong": { role: "tenant", callbackData: "tenant_contract" },
         "/baohong": { role: "tenant", callbackData: "tenant_report_issue" },
@@ -793,6 +1038,29 @@ exports.handleWebhook = async (req, res) => {
       // --- XỬ LÝ NHẬP MÔ TẢ CHO TIẾN TRÌNH BÁO HỎNG ---
       const session = await getSession(chatId.toString());
       if (session) {
+        if (session.step === 'WAITING_METER_MANUAL') {
+          const parsedVal = Number(text.replace(/[^0-9.]/g, ''));
+          if (!Number.isInteger(parsedVal) || parsedVal < 0) {
+            await sendTelegramMessage(chatId, "⚠️ Vui lòng nhập một số nguyên hợp lệ (VD: 1250).");
+            return res.status(200).send("OK");
+          }
+          await deleteSession(chatId.toString());
+          const user = await User.findOne({
+            where: { telegramChatId: chatId.toString() },
+            include: { model: Role, as: 'roleData' }
+          });
+          if (user) {
+            await saveTenantMeterReadingAndAutoInvoice({
+              chatId,
+              user,
+              roomId: session.roomId,
+              meterType: session.meterType,
+              period: session.period,
+              value: parsedVal
+            });
+          }
+          return res.status(200).send("OK");
+        }
         if (session.step === 'WAITING_FOR_ISSUE_DESC') {
           // Xóa session
           await deleteSession(chatId.toString());
@@ -865,4 +1133,83 @@ exports.getSession = getSession;
 exports.deleteSession = deleteSession;
 exports.sendTelegramMessage = sendTelegramMessage;
 exports.sendTelegramPhoto = sendTelegramPhoto;
+
+// Lưu chỉ số điện/nước cho phòng; nếu đã đủ cả 2 loại cho kỳ hiện tại thì tự xuất hóa đơn & gửi QR
+const saveTenantMeterReadingAndAutoInvoice = async ({ chatId, user, roomId, meterType, period, value }) => {
+  const contract = await Contract.findOne({
+    where: { tenantId: user.id, roomId, status: 'active' },
+    include: [{ model: Room, as: 'room', include: [{ model: Building, as: 'building' }] }]
+  });
+  if (!contract || !contract.room?.building) {
+    await sendTelegramMessage(chatId, "⚠️ Không tìm thấy hợp đồng đang hiệu lực cho phòng này.");
+    return;
+  }
+
+  const landlordId = contract.room.building.landlordId;
+  const payload = {
+    roomId,
+    period,
+    ...(meterType === 'electricity' ? { electricityValue: value } : { waterValue: value })
+  };
+
+  try {
+    await meterService.updateRoomReadings(landlordId, payload);
+  } catch (err) {
+    await sendTelegramMessage(chatId, `❌ ${err.statusCode ? err.message : 'Không thể lưu chỉ số đồng hồ.'}`);
+    return;
+  }
+
+  const label = meterType === 'electricity' ? 'điện' : 'nước';
+  const unit = meterType === 'electricity' ? 'kWh' : 'm³';
+  await sendTelegramMessage(chatId, `✅ Đã cập nhật chỉ số ${label} phòng **${escMd(contract.room.roomNumber)}** kỳ **${period}**: **${value} ${unit}**.`);
+
+  // Kiểm tra xem đã đủ cả 2 chỉ số điện & nước chưa
+  const readings = await MeterReading.findAll({ where: { roomId, period } });
+  const hasElec = readings.some(r => r.type === 'electricity');
+  const hasWater = readings.some(r => r.type === 'water');
+
+  if (!hasElec || !hasWater) {
+    const missingLabel = !hasElec ? 'điện' : 'nước';
+    await sendTelegramMessage(chatId, `📌 Phòng **${escMd(contract.room.roomNumber)}** vẫn còn thiếu chỉ số **${missingLabel}** kỳ **${period}**. Vui lòng gửi tiếp ảnh đồng hồ ${missingLabel} để hệ thống tự xuất hóa đơn.`);
+    return;
+  }
+
+  const [yearStr, monthStr] = period.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const existingInvoice = await Invoice.findOne({ where: { roomId, month, year } });
+  if (existingInvoice) return;
+
+  try {
+    const { invoice, qrCodeUrl } = await invoiceService.generateInvoice(
+      { contractId: contract.id, roomId, month, year },
+      landlordId
+    );
+    const fmt = (v) => Number(v || 0).toLocaleString('vi-VN');
+    const msg =
+      `🧾 **HÓA ĐƠN THÁNG ${month}/${year} — PHÒNG ${escMd(contract.room.roomNumber)}**\n` +
+      `----------------------------------\n` +
+      `💰 **Tổng tiền:** ${fmt(invoice.totalAmount)} VNĐ\n` +
+      `- Tiền phòng: ${fmt(invoice.roomPrice)} VNĐ\n` +
+      `- Tiền điện: ${fmt(invoice.electricityTotal)} VNĐ\n` +
+      `- Tiền nước: ${fmt(invoice.waterTotal)} VNĐ\n` +
+      `- Dịch vụ: ${fmt(invoice.serviceTotal)} VNĐ\n\n` +
+      `Vui lòng chọn phương thức thanh toán bên dưới:`;
+
+    const payMarkup = {
+      inline_keyboard: [[
+        { text: "🏦 Đã chuyển khoản (Báo chủ trọ)", callback_data: `tenant_paid_bank_${invoice.id}` },
+        { text: "💵 Thanh toán tiền mặt", callback_data: `tenant_paid_cash_${invoice.id}` }
+      ]]
+    };
+
+    if (qrCodeUrl) {
+      await sendTelegramPhoto(chatId, qrCodeUrl, msg, payMarkup);
+    } else {
+      await sendTelegramMessage(chatId, msg, payMarkup);
+    }
+  } catch (err) {
+    console.warn('[telegramController] Lỗi tự xuất hóa đơn sau chốt số:', err.message);
+  }
+};
 

@@ -12,7 +12,7 @@ const notificationService = require('./notificationService');
 const { signAccessToken } = require('../middleware/authMiddleware');
 const { createError, isOfflineOrMockTxError } = require('../utils/errors');
 const { validatePhone, validateEmail, validatePassword } = require('../utils/validators');
-const { systemBank } = require('../utils/bank');
+const { systemBank, resolveBankForLandlord } = require('../utils/bank');
 const {
     normalizeText,
     canonicalCityName,
@@ -105,8 +105,20 @@ const toPublicRoomDto = (roomRecord, distanceKm = null) => {
     };
 };
 
-const buildDepositPaymentInfo = (bookingId, landlordId, depositAmount) => {
-    const bank = systemBank();
+const fetchLandlordBankUser = async (landlordId, txOpts = {}) => {
+    if (!landlordId || typeof User.findByPk !== 'function') return null;
+    try {
+        return await User.findByPk(landlordId, {
+            attributes: ['id', 'name', 'bankId', 'bankAccount', 'bankAccountName'],
+            ...txOpts
+        });
+    } catch {
+        return null;
+    }
+};
+
+const buildDepositPaymentInfo = (bookingId, landlordId, depositAmount, landlord = null) => {
+    const bank = resolveBankForLandlord(landlord);
     const transferCode = `COC ${bookingId} LL ${landlordId}`;
     const amountVnd = Math.round(Number(depositAmount || 0));
     const qrCodeUrl = `https://qr.sepay.vn/img?bank=${encodeURIComponent(bank.bankId)}&acc=${encodeURIComponent(bank.bankAccount)}&template=compact&amount=${amountVnd}&des=${encodeURIComponent(transferCode)}`;
@@ -544,7 +556,8 @@ exports.createPublicBooking = async (data = {}, { authenticatedUserId = null } =
 
         let payment = null;
         if (type === 'deposit') {
-            payment = buildDepositPaymentInfo(booking.id, landlordId, depositAmount);
+            const landlordBankUser = await fetchLandlordBankUser(landlordId, txOpts);
+            payment = buildDepositPaymentInfo(booking.id, landlordId, depositAmount, landlordBankUser);
             booking.transferCode = payment.transferCode;
             await booking.save(txOpts);
         }
@@ -617,7 +630,8 @@ exports.getPublicBookingStatus = async (bookingId, lookupToken) => {
     };
 
     if (booking.type === 'deposit') {
-        dto.payment = buildDepositPaymentInfo(booking.id, booking.landlordId, booking.depositAmount);
+        const landlordBankUser = await fetchLandlordBankUser(booking.landlordId);
+        dto.payment = buildDepositPaymentInfo(booking.id, booking.landlordId, booking.depositAmount, landlordBankUser);
     }
     return dto;
 };

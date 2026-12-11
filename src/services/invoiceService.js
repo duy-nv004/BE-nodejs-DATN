@@ -17,7 +17,7 @@ const invalidateRevenueStatsCache = async (landlordId) => {
     await cacheHelper.delByPrefix(`cache:stats:revenue:${landlordId}:`);
 };
 exports.invalidateRevenueStatsCache = invalidateRevenueStatsCache;
-const { systemBank } = require('../utils/bank');
+const { systemBank, resolveBankForLandlord } = require('../utils/bank');
 const { Op } = require('sequelize');
 const dayjs = require('dayjs');
 
@@ -263,7 +263,13 @@ exports.generateInvoice = async (arg1, reqLandlordId = null, options = {}) => {
 
         // Tạo đường link VietQR / SePay chuẩn hóa để SePay tự động gạch nợ
         // Cú pháp nội dung chuyển khoản: HD <INVOICE_ID> LL <LANDLORD_ID>
-        const bank = systemBank();
+        const landlordBankUser = landlordId
+            ? await User.findByPk(landlordId, {
+                  attributes: ['id', 'name', 'bankId', 'bankAccount', 'bankAccountName'],
+                  transaction: t
+              }).catch(() => null)
+            : null;
+        const bank = resolveBankForLandlord(landlordBankUser);
         const bankId = encodeURIComponent(bank.bankId);
         const accountNo = encodeURIComponent(bank.bankAccount);
         const sepayContent = `HD ${created.id} LL ${landlordId || 0}`;

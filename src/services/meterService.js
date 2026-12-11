@@ -293,3 +293,80 @@ exports.checkMeterAnomaly = async (roomId, { electricityValue, waterValue, perio
         warnings
     };
 };
+
+/**
+ * Gửi thông báo qua Telegram nhắc tất cả khách thuê đang có hợp đồng active
+ * chụp/gửi ảnh đồng hồ điện nước cho kỳ hiện tại.
+ */
+exports.notifyTenantsMeterReading = async (landlordId, { buildingId, period } = {}) => {
+    const axios = require('axios');
+    const User = require('../models/User');
+    const targetPeriod = resolvePeriod(period);
+    const [year, month] = targetPeriod.split('-');
+
+    const buildingWhere = { landlordId };
+    if (buildingId) buildingWhere.id = Number(buildingId);
+
+    const contracts = await Contract.findAll({
+        where: { status: 'active' },
+        include: [
+            {
+                model: Room,
+                as: 'room',
+                required: true,
+                include: [{
+                    model: Building,
+                    as: 'building',
+                    where: buildingWhere,
+                    required: true
+                }]
+            },
+            {
+                model: User,
+                as: 'tenant',
+                attributes: ['id', 'name', 'telegramChatId']
+            }
+        ]
+    });
+
+    let sentCount = 0;
+    let skippedCount = 0;
+    const token = process.env.TELEGRAM_BOT_TOKEN;
+
+    for (const c of contracts) {
+        const chatId = c.tenant?.telegramChatId;
+        if (!chatId) {
+            skippedCount += 1;
+            continue;
+        }
+        const roomNumber = c.room?.roomNumber || '';
+        const buildingName = c.room?.building?.name || '';
+        const text =
+            `📸 **NHẮC CHỐT SỐ ĐIỆN NƯỚC THÁNG ${month}/${year}**\n` +
+            `----------------------------------\n` +
+            `🏠 **Phòng:** ${roomNumber}${buildingName ? ` (${buildingName})` : ''}\n` +
+            `Vui lòng bấm nút bên dưới và gửi ảnh chụp rõ mặt đồng hồ điện, nước để hệ thống tự động cập nhật và xuất hóa đơn:`;
+
+        const replyMarkup = {
+            inline_keyboard: [[
+                { text: '⚡ Gửi ảnh đồng hồ điện', callback_data: `tenant_meter_electricity_${c.roomId}_${targetPeriod}` },
+                { text: '💧 Gửi ảnh đồng hồ nước', callback_data: `tenant_meter_water_${c.roomId}_${targetPeriod}` }
+            ]]
+        };
+
+        try {
+            await axios.post(`https://api.telegram.org/bot${token}/sendMessage`, {
+                chat_id: chatId,
+                text,
+                parse_mode: 'Markdown',
+                reply_markup: replyMarkup
+            });
+            sentCount += 1;
+        } catch (err) {
+            console.warn('[meterService] Không gửi được nhắc chốt số Telegram:', err.message);
+            skippedCount += 1;
+        }
+    }
+
+    return { period: targetPeriod, sentCount, skippedCount };
+};
