@@ -16,13 +16,25 @@ const CHECK_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 exports._resetCheckCache = () => lastCheckedByUser.clear();
 
 exports.createNotification = async (userId, title, content, type = 'info', relatedId = null) => {
-    return await Notification.create({
+    const notif = await Notification.create({
         userId,
         title,
         content,
         type,
         relatedId
     });
+    try {
+        const sseService = require('./sseService');
+        sseService.sendToUser(userId, 'notification_created', {
+            id: notif?.id,
+            type,
+            relatedId,
+            title
+        });
+    } catch {
+        // Non-blocking SSE push
+    }
+    return notif;
 };
 
 exports.getNotifications = async (userId, query = {}) => {

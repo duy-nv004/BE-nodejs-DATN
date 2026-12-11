@@ -649,6 +649,14 @@ exports.markBookingTransferred = async (bookingId, lookupToken) => {
             'room_booking',
             booking.id
         );
+        const sseService = require('./sseService');
+        sseService.sendToUser(booking.landlordId, 'booking_updated', {
+            bookingId: booking.id,
+            roomId: booking.roomId,
+            status: booking.status,
+            paymentStatus: booking.paymentStatus,
+            message: `Khách ${booking.guestName} báo đã chuyển khoản cọc #${booking.id} (${Number(booking.depositAmount).toLocaleString('vi-VN')}đ).`
+        });
     } catch {
         // Non-blocking
     }

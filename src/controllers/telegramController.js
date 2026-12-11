@@ -6,6 +6,9 @@ const Room = require("../models/Room");
 const Building = require("../models/Building");
 const Invoice = require("../models/Invoice");
 const SupportRequest = require("../models/SupportRequest");
+const PlanUpgradeRequest = require("../models/PlanUpgradeRequest");
+const SePayEvent = require("../models/SePayEvent");
+const LandlordTicket = require("../models/LandlordTicket");
 const axios = require("axios");
 const supportService = require("../services/supportService");
 const invoiceService = require("../services/invoiceService");
@@ -97,6 +100,85 @@ const sendTelegramPhoto = async (chatId, photoUrl, caption, replyMarkup = null) 
   }
 };
 
+// Danh sách lệnh Telegram hiển thị ở nút Menu theo từng vai trò
+const ROLE_COMMANDS = {
+  landlord: [
+    { command: "menu", description: "Mở bảng nút bấm nhanh" },
+    { command: "doanhthu", description: "Xem doanh thu tháng hiện tại" },
+    { command: "phongtrong", description: "Thống kê phòng trống" },
+    { command: "suco", description: "Sự cố chờ xử lý" },
+    { command: "help", description: "Xem mục lục lệnh Chủ nhà" }
+  ],
+  tenant: [
+    { command: "menu", description: "Mở bảng nút bấm nhanh" },
+    { command: "hoadon", description: "Xem hóa đơn hiện tại & VietQR" },
+    { command: "hopdong", description: "Xem chi tiết hợp đồng" },
+    { command: "baohong", description: "Báo hỏng thiết bị" },
+    { command: "chunha", description: "Thông tin liên hệ chủ nhà" },
+    { command: "help", description: "Xem mục lục lệnh Khách thuê" }
+  ],
+  admin: [
+    { command: "menu", description: "Mở bảng nút bấm nhanh" },
+    { command: "thongke", description: "Thống kê tổng quan hệ thống" },
+    { command: "nangcap", description: "Yêu cầu nâng cấp gói" },
+    { command: "sepay", description: "Nhật ký đối soát SePay" },
+    { command: "khieunai", description: "Ticket kháng nghị chờ xử lý" },
+    { command: "help", description: "Xem mục lục lệnh Quản trị viên" }
+  ]
+};
+
+const syncChatCommands = async (chatId, roleName) => {
+  const commands = ROLE_COMMANDS[roleName];
+  if (!commands) return;
+  try {
+    await axios.post(
+      `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/setMyCommands`,
+      {
+        commands,
+        scope: { type: "chat", chat_id: String(chatId) }
+      }
+    );
+  } catch (err) {
+    console.warn("[telegramController] Lỗi đồng bộ setMyCommands:", err.response ? err.response.data : err.message);
+  }
+};
+
+const getRoleGuideText = (roleName) => {
+  if (roleName === "landlord") {
+    return (
+      `📋 **MỤC LỤC LỆNH (Chủ nhà)**\n` +
+      `- /menu — Mở bảng nút bấm nhanh\n` +
+      `- /doanhthu — Xem doanh thu tháng này\n` +
+      `- /phongtrong — Thống kê phòng trống\n` +
+      `- /suco — Xem sự cố đang chờ xử lý\n` +
+      `- /help — Xem lại mục lục lệnh`
+    );
+  }
+  if (roleName === "tenant") {
+    return (
+      `📋 **MỤC LỤC LỆNH (Khách thuê)**\n` +
+      `- /menu — Mở bảng nút bấm nhanh\n` +
+      `- /hoadon — Xem hóa đơn hiện tại & mã VietQR\n` +
+      `- /hopdong — Xem chi tiết hợp đồng thuê\n` +
+      `- /baohong — Gửi báo hỏng thiết bị\n` +
+      `- /chunha — Xem thông tin liên hệ chủ nhà\n` +
+      `- /help — Xem lại mục lục lệnh`
+    );
+  }
+  if (roleName === "admin") {
+    return (
+      `📋 **MỤC LỤC LỆNH (Quản trị viên)**\n` +
+      `- /menu — Mở bảng nút bấm nhanh\n` +
+      `- /thongke — Thống kê tổng quan hệ thống\n` +
+      `- /nangcap — Yêu cầu nâng cấp gói gần nhất\n` +
+      `- /sepay — Nhật ký đối soát webhook SePay\n` +
+      `- /khieunai — Ticket kháng nghị chờ xử lý\n` +
+      `- /help — Xem lại mục lục lệnh`
+    );
+  }
+  return `📋 **MỤC LỤC LỆNH**\n- /menu — Mở bảng nút bấm\n- /help — Xem hướng dẫn`;
+};
+
 // Định nghĩa bàn phím chức năng (Menu)
 const getMenuMarkup = (roleName) => {
   if (roleName === "landlord") {
@@ -105,6 +187,10 @@ const getMenuMarkup = (roleName) => {
         [
           { text: "📊 Doanh thu tháng này", callback_data: "landlord_revenue" },
           { text: "🏢 Thống kê phòng trống", callback_data: "landlord_rooms" }
+        ],
+        [
+          { text: "🔧 Sự cố chờ xử lý", callback_data: "landlord_pending_issues" },
+          { text: "❓ Mục lục lệnh", callback_data: "show_help" }
         ]
       ]
     };
@@ -118,6 +204,25 @@ const getMenuMarkup = (roleName) => {
         [
           { text: "🔧 Báo hỏng thiết bị", callback_data: "tenant_report_issue" },
           { text: "📞 Thông tin chủ nhà", callback_data: "tenant_landlord" }
+        ],
+        [
+          { text: "❓ Mục lục lệnh", callback_data: "show_help" }
+        ]
+      ]
+    };
+  } else if (roleName === "admin") {
+    return {
+      inline_keyboard: [
+        [
+          { text: "📊 Thống kê hệ thống", callback_data: "admin_stats" },
+          { text: "⬆️ Yêu cầu nâng cấp", callback_data: "admin_upgrades" }
+        ],
+        [
+          { text: "💳 Nhật ký SePay", callback_data: "admin_sepay" },
+          { text: "🎫 Ticket kháng nghị", callback_data: "admin_tickets" }
+        ],
+        [
+          { text: "❓ Mục lục lệnh", callback_data: "show_help" }
         ]
       ]
     };
@@ -161,10 +266,14 @@ exports.handleWebhook = async (req, res) => {
 
       const roleName = user.roleData ? user.roleData.name : null;
 
-      // --- XỬ LÝ HÀNH ĐỘNG HỦY THAO TÁC ---
+      // --- XỬ LÝ HÀNH ĐỘNG HỦY THAO TÁC / XEM MỤC LỤC ---
       if (callbackData === "cancel_action") {
         await deleteSession(chatId.toString());
         await sendTelegramMessage(chatId, "❌ Đã hủy thao tác.");
+        return res.status(200).send("OK");
+      }
+      if (callbackData === "show_help") {
+        await sendTelegramMessage(chatId, getRoleGuideText(roleName), getMenuMarkup(roleName));
         return res.status(200).send("OK");
       }
 
@@ -392,6 +501,93 @@ exports.handleWebhook = async (req, res) => {
 
           await sendTelegramMessage(chatId, msg);
         }
+
+        else if (callbackData === "landlord_pending_issues") {
+          const issues = await SupportRequest.findAll({
+            where: { status: { [Op.in]: ['pending', 'in_progress'] } },
+            include: [{
+              model: Room,
+              as: 'room',
+              required: true,
+              include: [{
+                model: Building,
+                as: 'building',
+                where: { landlordId: user.id },
+                required: true
+              }]
+            }],
+            order: [['createdAt', 'DESC']],
+            limit: 10
+          });
+
+          if (issues.length === 0) {
+            await sendTelegramMessage(chatId, "✅ Hiện không có yêu cầu sự cố nào đang chờ xử lý.");
+          } else {
+            const lines = issues.map((item, idx) =>
+              `${idx + 1}. Phòng **${escMd(item.room?.roomNumber || '')}** (${item.status === 'pending' ? '⏳ Chờ xử lý' : '🛠️ Đang sửa'}): ${escMd(item.description)}`
+            );
+            await sendTelegramMessage(chatId, `🔧 **SỰ CỐ CHỜ XỬ LÝ (${issues.length})**\n----------------------------------\n${lines.join('\n')}`);
+          }
+        }
+      }
+
+      // --- XỬ LÝ HÀNH ĐỘNG CỦA QUẢN TRỊ VIÊN ---
+      if (roleName === "admin") {
+        if (callbackData === "admin_stats") {
+          const [totalUsers, totalBuildings, totalRooms, pendingUpgrades] = await Promise.all([
+            User.count(),
+            Building.count(),
+            Room.count(),
+            PlanUpgradeRequest.count({ where: { status: 'pending' } })
+          ]);
+          const msg = `📊 **THỐNG KÊ HỆ THỐNG**\n` +
+            `----------------------------------\n` +
+            `👥 **Tổng người dùng:** ${totalUsers}\n` +
+            `🏢 **Tổng tòa nhà:** ${totalBuildings}\n` +
+            `🚪 **Tổng phòng:** ${totalRooms}\n` +
+            `⬆️ **Yêu cầu nâng cấp chờ:** ${pendingUpgrades}`;
+          await sendTelegramMessage(chatId, msg);
+        } else if (callbackData === "admin_upgrades") {
+          const reqs = await PlanUpgradeRequest.findAll({
+            order: [['createdAt', 'DESC']],
+            limit: 5
+          });
+          if (reqs.length === 0) {
+            await sendTelegramMessage(chatId, "ℹ️ Chưa có yêu cầu nâng cấp gói nào.");
+          } else {
+            const lines = reqs.map((r, idx) =>
+              `${idx + 1}. Gói **${escMd(r.planName)}** - ${Number(r.amount || 0).toLocaleString('vi-VN')}đ (${escMd(r.status || 'pending')})`
+            );
+            await sendTelegramMessage(chatId, `⬆️ **YÊU CẦU NÂNG CẤP GÓI**\n----------------------------------\n${lines.join('\n')}`);
+          }
+        } else if (callbackData === "admin_sepay") {
+          const events = await SePayEvent.findAll({
+            order: [['createdAt', 'DESC']],
+            limit: 5
+          });
+          if (events.length === 0) {
+            await sendTelegramMessage(chatId, "ℹ️ Chưa có nhật ký giao dịch SePay nào.");
+          } else {
+            const lines = events.map((e, idx) =>
+              `${idx + 1}. [${escMd(e.resultType || 'UNKNOWN')}] ${Number(e.transferAmount || 0).toLocaleString('vi-VN')}đ - **${escMd(e.status)}**`
+            );
+            await sendTelegramMessage(chatId, `💳 **NHẬT KÝ SEPAY GẦN NHẤT**\n----------------------------------\n${lines.join('\n')}`);
+          }
+        } else if (callbackData === "admin_tickets") {
+          const tickets = await LandlordTicket.findAll({
+            where: { status: 'pending' },
+            order: [['createdAt', 'DESC']],
+            limit: 5
+          });
+          if (tickets.length === 0) {
+            await sendTelegramMessage(chatId, "✅ Không có ticket kháng nghị nào đang chờ xử lý.");
+          } else {
+            const lines = tickets.map((t, idx) =>
+              `${idx + 1}. **${escMd(t.title)}** (${escMd(t.email)})`
+            );
+            await sendTelegramMessage(chatId, `🎫 **TICKET KHÁNG NGHỊ CHỜ XỬ LÝ**\n----------------------------------\n${lines.join('\n')}`);
+          }
+        }
       }
 
       // --- CHỦ NHÀ ĐỔI TRẠNG THÁI SỰ CỐ ---
@@ -505,10 +701,14 @@ exports.handleWebhook = async (req, res) => {
               responseText = "✅ Kết nối thành công! Bạn đã liên kết tài khoản Chủ nhà thành công. Bạn sẽ nhận được các thông báo báo hỏng và báo cáo quản lý tại đây.";
             } else if (roleName === "tenant") {
               responseText = "✅ Kết nối thành công! Bạn đã liên kết tài khoản Khách thuê thành công. Bạn sẽ nhận được hóa đơn và thông báo tại đây.";
+            } else if (roleName === "admin") {
+              responseText = "✅ Kết nối thành công! Bạn đã liên kết tài khoản Quản trị viên thành công.";
             }
 
+            const guideText = `${responseText}\n\n${getRoleGuideText(roleName)}`;
             const menuMarkup = getMenuMarkup(roleName);
-            await sendTelegramMessage(chatId, responseText, menuMarkup);
+            await sendTelegramMessage(chatId, guideText, menuMarkup);
+            await syncChatCommands(chatId, roleName);
           } else {
             await sendTelegramMessage(chatId, "❌ Liên kết không hợp lệ hoặc đã hết hạn. Vui lòng vào website và bấm 'Kết nối Telegram' để lấy liên kết mới.");
           }
@@ -522,7 +722,12 @@ exports.handleWebhook = async (req, res) => {
           if (user) {
             const roleName = user.roleData ? user.roleData.name : null;
             const menuMarkup = getMenuMarkup(roleName);
-            await sendTelegramMessage(chatId, `👋 Xin chào ${escMd(user.name)}! Dưới đây là bảng chức năng của bạn:`, menuMarkup);
+            await sendTelegramMessage(
+              chatId,
+              `👋 Xin chào ${escMd(user.name)}!\n\n${getRoleGuideText(roleName)}`,
+              menuMarkup
+            );
+            await syncChatCommands(chatId, roleName);
           } else {
             await sendTelegramMessage(chatId, "👋 Xin chào! Vui lòng truy cập website và nhấn nút **Kết nối Telegram** để kích hoạt các chức năng.");
           }
@@ -530,8 +735,8 @@ exports.handleWebhook = async (req, res) => {
         return res.status(200).send("OK");
       }
 
-      // --- LỆNH HỘP MENU /MENU ---
-      if (text === "/menu") {
+      // --- LỆNH HỘP MENU /MENU & MỤC LỤC /HELP ---
+      if (text === "/menu" || text === "/help") {
         const user = await User.findOne({
           where: { telegramChatId: chatId.toString() },
           include: { model: Role, as: 'roleData' }
@@ -540,11 +745,49 @@ exports.handleWebhook = async (req, res) => {
         if (user) {
           const roleName = user.roleData ? user.roleData.name : null;
           const menuMarkup = getMenuMarkup(roleName);
-          await sendTelegramMessage(chatId, "📱 Bảng Menu Chức năng:", menuMarkup);
+          const body = text === "/help"
+            ? getRoleGuideText(roleName)
+            : `📱 **Bảng Menu Chức năng (${roleName === 'landlord' ? 'Chủ nhà' : roleName === 'tenant' ? 'Khách thuê' : 'Quản trị viên'}):**`;
+          await sendTelegramMessage(chatId, body, menuMarkup);
         } else {
           await sendTelegramMessage(chatId, "⚠️ Bạn chưa kết nối tài khoản. Vui lòng liên kết từ trang cá nhân trên web trước.");
         }
         return res.status(200).send("OK");
+      }
+
+      // --- ÁNH XẠ LỆNH SLASH THEO TỪNG VAI TRÒ ---
+      const SLASH_COMMAND_MAP = {
+        "/doanhthu": { role: "landlord", callbackData: "landlord_revenue" },
+        "/phongtrong": { role: "landlord", callbackData: "landlord_rooms" },
+        "/suco": { role: "landlord", callbackData: "landlord_pending_issues" },
+        "/hoadon": { role: "tenant", callbackData: "tenant_invoice" },
+        "/hopdong": { role: "tenant", callbackData: "tenant_contract" },
+        "/baohong": { role: "tenant", callbackData: "tenant_report_issue" },
+        "/chunha": { role: "tenant", callbackData: "tenant_landlord" },
+        "/thongke": { role: "admin", callbackData: "admin_stats" },
+        "/nangcap": { role: "admin", callbackData: "admin_upgrades" },
+        "/sepay": { role: "admin", callbackData: "admin_sepay" },
+        "/khieunai": { role: "admin", callbackData: "admin_tickets" }
+      };
+
+      const matchedCmd = SLASH_COMMAND_MAP[text.split(" ")[0].toLowerCase()];
+      if (matchedCmd) {
+        const user = await User.findOne({
+          where: { telegramChatId: chatId.toString() },
+          include: { model: Role, as: 'roleData' }
+        });
+        if (!user) {
+          await sendTelegramMessage(chatId, "⚠️ Bạn chưa kết nối tài khoản. Vui lòng liên kết từ trang cá nhân trên web trước.");
+          return res.status(200).send("OK");
+        }
+        const roleName = user.roleData ? user.roleData.name : null;
+        if (roleName !== matchedCmd.role) {
+          await sendTelegramMessage(chatId, "⚠️ Bạn không có quyền sử dụng lệnh này. Gõ /help để xem danh sách lệnh của bạn.");
+          return res.status(200).send("OK");
+        }
+        // Chuyển tiếp sang nhánh callback_query để dùng chung 1 luồng xử lý
+        req.body = { callback_query: { message: { chat: { id: chatId } }, data: matchedCmd.callbackData } };
+        return exports.handleWebhook(req, res);
       }
 
       // --- XỬ LÝ NHẬP MÔ TẢ CHO TIẾN TRÌNH BÁO HỎNG ---
@@ -607,7 +850,7 @@ exports.handleWebhook = async (req, res) => {
       }
 
       // Các trường hợp khác
-      await sendTelegramMessage(chatId, "👋 Vui lòng gõ lệnh `/menu` để mở bảng chức năng tương tác.");
+      await sendTelegramMessage(chatId, "👋 Vui lòng gõ lệnh `/menu` để mở bảng nút bấm hoặc `/help` để xem mục lục lệnh.");
     }
 
     res.status(200).send("OK");

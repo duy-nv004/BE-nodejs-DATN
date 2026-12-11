@@ -8,7 +8,11 @@ const axios = require('axios');
 const User = require('../src/models/User');
 const Contract = require('../src/models/Contract');
 const Room = require('../src/models/Room');
+const Building = require('../src/models/Building');
 const SupportRequest = require('../src/models/SupportRequest');
+const PlanUpgradeRequest = require('../src/models/PlanUpgradeRequest');
+const SePayEvent = require('../src/models/SePayEvent');
+const LandlordTicket = require('../src/models/LandlordTicket');
 const supportService = require('../src/services/supportService');
 const router = require('../src/routes/telegramRoutes');
 
@@ -207,5 +211,147 @@ describe('T2.13 & T2.17: /start gỡ chatId trùng và escape Markdown', () => {
         await call({ callback_query: { message: { chat: { id: 900 } }, data: 'tenant_contract' } });
         assert.ok(sent[0].text.includes('101\\_A'));
         assert.ok(sent[0].text.includes('Tòa \\*Sao\\* \\[1\\]'));
+    });
+});
+
+describe('Mục lục lệnh, menu nút bấm và lệnh slash theo từng vai trò', () => {
+    const captureAllRequests = () => {
+        const calls = [];
+        stub(axios, 'post', async (url, payload) => {
+            calls.push({ url, payload });
+            return {};
+        });
+        return calls;
+    };
+
+    const mockLinkedUser = (roleName, extra = {}) => ({
+        id: 15,
+        name: 'Nguyen Van Duy',
+        telegramChatId: '7001',
+        telegramLinkToken: 'tok_role',
+        telegramLinkTokenExpiresAt: new Date(Date.now() + 60000),
+        roleData: { name: roleName },
+        save: async () => {},
+        ...extra
+    });
+
+    test('/start <token> cho chủ nhà gửi mục lục lệnh + đủ nút menu + gọi setMyCommands theo chat', async () => {
+        devEnv();
+        const calls = captureAllRequests();
+        stub(User, 'update', async () => [0]);
+        stub(User, 'findOne', async () => mockLinkedUser('landlord'));
+
+        const res = await call({ message: { chat: { id: 7001 }, text: '/start tok_role' } });
+        assert.equal(res.statusCode, 200);
+
+        const msgCall = calls.find(c => c.url.includes('/sendMessage'));
+        assert.ok(msgCall, 'Phải gửi tin nhắn chào');
+        assert.match(msgCall.payload.text, /\/doanhthu/);
+        assert.match(msgCall.payload.text, /\/phongtrong/);
+        assert.match(msgCall.payload.text, /\/suco/);
+        assert.match(msgCall.payload.text, /\/help/);
+
+        const buttons = msgCall.payload.reply_markup.inline_keyboard.flat().map(b => b.callback_data);
+        assert.deepEqual(buttons, ['landlord_revenue', 'landlord_rooms', 'landlord_pending_issues', 'show_help']);
+
+        const cmdCall = calls.find(c => c.url.includes('/setMyCommands'));
+        assert.ok(cmdCall, 'Phải gọi setMyCommands cho chat_id vừa liên kết');
+        assert.deepEqual(cmdCall.payload.scope, { type: 'chat', chat_id: '7001' });
+        assert.ok(cmdCall.payload.commands.some(c => c.command === 'doanhthu'));
+    });
+
+    test('/start <token> cho khách thuê gửi mục lục lệnh + đủ nút menu + setMyCommands', async () => {
+        devEnv();
+        const calls = captureAllRequests();
+        stub(User, 'update', async () => [0]);
+        stub(User, 'findOne', async () => mockLinkedUser('tenant'));
+
+        await call({ message: { chat: { id: 7002 }, text: '/start tok_role' } });
+
+        const msgCall = calls.find(c => c.url.includes('/sendMessage'));
+        assert.match(msgCall.payload.text, /\/hoadon/);
+        assert.match(msgCall.payload.text, /\/hopdong/);
+        assert.match(msgCall.payload.text, /\/baohong/);
+        assert.match(msgCall.payload.text, /\/chunha/);
+
+        const buttons = msgCall.payload.reply_markup.inline_keyboard.flat().map(b => b.callback_data);
+        assert.deepEqual(buttons, ['tenant_invoice', 'tenant_contract', 'tenant_report_issue', 'tenant_landlord', 'show_help']);
+
+        const cmdCall = calls.find(c => c.url.includes('/setMyCommands'));
+        assert.ok(cmdCall);
+        assert.ok(cmdCall.payload.commands.some(c => c.command === 'hoadon'));
+    });
+
+    test('/start <token> cho admin gửi mục lục lệnh + menu admin + setMyCommands', async () => {
+        devEnv();
+        const calls = captureAllRequests();
+        stub(User, 'update', async () => [0]);
+        stub(User, 'findOne', async () => mockLinkedUser('admin'));
+
+        await call({ message: { chat: { id: 7003 }, text: '/start tok_role' } });
+
+        const msgCall = calls.find(c => c.url.includes('/sendMessage'));
+        assert.match(msgCall.payload.text, /Quản trị viên/);
+        assert.match(msgCall.payload.text, /\/thongke/);
+        assert.match(msgCall.payload.text, /\/nangcap/);
+        assert.match(msgCall.payload.text, /\/sepay/);
+        assert.match(msgCall.payload.text, /\/khieunai/);
+
+        const buttons = msgCall.payload.reply_markup.inline_keyboard.flat().map(b => b.callback_data);
+        assert.deepEqual(buttons, ['admin_stats', 'admin_upgrades', 'admin_sepay', 'admin_tickets', 'show_help']);
+
+        const cmdCall = calls.find(c => c.url.includes('/setMyCommands'));
+        assert.ok(cmdCall);
+        assert.ok(cmdCall.payload.commands.some(c => c.command === 'thongke'));
+    });
+
+    test('/help trả về mục lục lệnh đúng vai trò và menu nút bấm', async () => {
+        devEnv();
+        const sent = captureMessages();
+        stub(User, 'findOne', async () => mockLinkedUser('landlord'));
+
+        await call({ message: { chat: { id: 7001 }, text: '/help' } });
+        assert.match(sent[0].text, /MỤC LỤC LỆNH/);
+        assert.match(sent[0].text, /\/doanhthu/);
+        assert.ok(sent[0].reply_markup?.inline_keyboard?.length > 0);
+    });
+
+    test('lệnh slash /phongtrong hoạt động cho chủ nhà và /thongke bị chặn nếu là khách thuê', async () => {
+        devEnv();
+        const sent = captureMessages();
+        stub(User, 'findOne', async () => mockLinkedUser('landlord'));
+        stub(Room, 'findAll', async () => [{ status: 'empty' }, { status: 'occupied' }]);
+
+        await call({ message: { chat: { id: 7001 }, text: '/phongtrong' } });
+        assert.match(sent[0].text, /THỐNG KÊ PHÒNG TRỐNG/);
+        assert.match(sent[0].text, /Đang trống:\*\* 1 phòng/);
+
+        // Đổi sang khách thuê gọi lệnh admin
+        stub(User, 'findOne', async () => mockLinkedUser('tenant'));
+        await call({ message: { chat: { id: 7002 }, text: '/thongke' } });
+        assert.match(sent[1].text, /không có quyền/i);
+    });
+
+    test('admin dùng /thongke, /nangcap, /sepay, /khieunai trả về dữ liệu tổng hợp', async () => {
+        devEnv();
+        const sent = captureMessages();
+        stub(User, 'findOne', async () => mockLinkedUser('admin'));
+        stub(User, 'count', async () => 5);
+        stub(Building, 'count', async () => 8);
+        stub(Room, 'count', async () => 40);
+        stub(PlanUpgradeRequest, 'count', async () => 2);
+        stub(PlanUpgradeRequest, 'findAll', async () => [{ id: 1, planName: 'pro', amount: 299000, transferCode: 'PLAN 1 PRO' }]);
+        stub(SePayEvent, 'findAll', async () => [{ id: 10, resultType: 'INVOICE', status: 'PROCESSED', transferAmount: 3500000 }]);
+        stub(LandlordTicket, 'findAll', async () => [{ id: 3, title: 'Mở khóa tài khoản', email: 'a@b.com' }]);
+
+        await call({ message: { chat: { id: 7003 }, text: '/thongke' } });
+        await call({ message: { chat: { id: 7003 }, text: '/nangcap' } });
+        await call({ message: { chat: { id: 7003 }, text: '/sepay' } });
+        await call({ message: { chat: { id: 7003 }, text: '/khieunai' } });
+
+        assert.match(sent[0].text, /THỐNG KÊ HỆ THỐNG/);
+        assert.match(sent[1].text, /YÊU CẦU NÂNG CẤP GÓI/);
+        assert.match(sent[2].text, /NHẬT KÝ SEPAY/);
+        assert.match(sent[3].text, /TICKET KHÁNG NGHỊ/);
     });
 });
