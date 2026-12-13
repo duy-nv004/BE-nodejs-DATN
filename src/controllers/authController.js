@@ -302,6 +302,18 @@ exports.getTelegramLink = async (req, res) => {
     }
 };
 
+/**
+ * Hủy liên kết Telegram Bot khỏi tài khoản đang đăng nhập.
+ */
+exports.unlinkTelegram = async (req, res) => {
+    try {
+        const result = await authService.unlinkTelegram(req.user.id);
+        res.json(result);
+    } catch (err) {
+        sendError(res, err);
+    }
+};
+
 exports.createAppeal = async (req, res) => {
     try {
         const { email, title, message } = req.body;

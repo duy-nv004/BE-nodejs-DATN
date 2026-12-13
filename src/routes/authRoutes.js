@@ -26,6 +26,7 @@ const {
   cancelUpgradeRequest,
   getProfile,
   getTelegramLink,
+  unlinkTelegram,
   createAppeal
 } = require('../controllers/authController');
 const { protect, authorize } = require('../middleware/authMiddleware');
@@ -61,8 +62,9 @@ router.get('/profile', protect, getProfile);
 router.put('/profile', protect, updateProfile);
 router.put('/change-password', protect, changePassword);
 
-// Sinh link liên kết Telegram Bot (token ngắn hạn, dùng một lần)
+// Sinh / hủy liên kết Telegram Bot
 router.get('/telegram-link', protect, getTelegramLink);
+router.delete('/telegram-link', protect, unlinkTelegram);
 
 // SaaS Plans & Đăng ký gói cước mới cho chủ nhà
 router.get('/plans', protect, getPlans);

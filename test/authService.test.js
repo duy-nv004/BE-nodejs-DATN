@@ -159,3 +159,23 @@ describe('E3: registerLandlord trả cùng dạng payload với loginUser', () =
         assert.equal(res.plan, 'free');
     });
 });
+
+test('unlinkTelegram xóa telegramChatId và token liên kết tạm của user', async () => {
+    const fakeUser = {
+        id: 22,
+        telegramChatId: '987654321',
+        telegramLinkToken: 'abc',
+        telegramLinkTokenExpiresAt: new Date(Date.now() + 60000),
+        saved: false,
+        async save() { this.saved = true; return this; }
+    };
+    stub(User, 'findByPk', async (id) => (id === 22 ? fakeUser : null));
+
+    const res = await service.unlinkTelegram(22);
+
+    assert.equal(fakeUser.saved, true);
+    assert.equal(fakeUser.telegramChatId, null);
+    assert.equal(fakeUser.telegramLinkToken, null);
+    assert.equal(fakeUser.telegramLinkTokenExpiresAt, null);
+    assert.equal(res.telegramChatId, null);
+});

@@ -206,6 +206,25 @@ exports.generateTelegramLink = async (userId) => {
     };
 };
 
+/**
+ * Hủy liên kết Telegram Bot khỏi tài khoản người dùng đang đăng nhập.
+ * Xóa telegramChatId và token liên kết tạm (nếu có).
+ */
+exports.unlinkTelegram = async (userId) => {
+    const user = await User.findByPk(userId);
+    if (!user) throw createError(404, 'Người dùng không tồn tại');
+
+    user.telegramChatId = null;
+    user.telegramLinkToken = null;
+    user.telegramLinkTokenExpiresAt = null;
+    await user.save();
+
+    return {
+        message: 'Đã hủy liên kết Telegram thành công.',
+        telegramChatId: null
+    };
+};
+
 exports.loginUser = async ({ identity, password, ip, userAgent }) => {
     if (!identity || !password) {
         throw createError(400, 'Vui lòng cung cấp đầy đủ thông tin đăng nhập');
