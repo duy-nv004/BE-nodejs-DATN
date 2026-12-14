@@ -76,15 +76,19 @@ describe('changePassword', () => {
     });
 });
 
-describe('updateProfile: không còn tài khoản nhận tiền riêng của chủ nhà & validate email/phone (T2.20)', () => {
-    test('bỏ qua bankId/bankAccount/bankAccountName gửi lên', async () => {
+describe('updateProfile: cập nhật thông tin cá nhân, tài khoản ngân hàng & validate email/phone (T2.20)', () => {
+    test('cho phép cập nhật và trả về bankId/bankAccount/bankAccountName', async () => {
         const u = { id: 1, name: 'A', async save() { this.saved = true; } };
         stub(User, 'findByPk', async () => u);
-        const res = await service.updateProfile(1, { name: 'B', bankId: 'VCB', bankAccount: '0123456789', bankAccountName: 'X' });
+        const res = await service.updateProfile(1, { name: 'B', bankId: 'VCB', bankAccount: '0123456789', bankAccountName: 'nguyen van a' });
         assert.equal(u.saved, true);
         assert.equal(u.name, 'B');
-        assert.equal(u.bankAccount, undefined);
-        assert.equal(res.bankAccount, undefined);
+        assert.equal(u.bankId, 'VCB');
+        assert.equal(u.bankAccount, '0123456789');
+        assert.equal(u.bankAccountName, 'NGUYEN VAN A');
+        assert.equal(res.bankId, 'VCB');
+        assert.equal(res.bankAccount, '0123456789');
+        assert.equal(res.bankAccountName, 'NGUYEN VAN A');
     });
 
     test('T2.20: từ chối email hoặc số điện thoại sai định dạng với 400', async () => {
