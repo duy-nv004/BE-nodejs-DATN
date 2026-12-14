@@ -136,7 +136,7 @@ describe('Mở rộng CHAT_TOOLS cho Super Admin', () => {
         const adminService = {
             getSePayEvents: async (filter) => {
                 calledFilter = filter;
-                return { count: 1, rows: [{ id: 1, content: 'HD 999', status: 'REJECTED', errorReason: 'Hóa đơn không tồn tại' }] };
+                return { total: 1, items: [{ id: 1, content: 'HD 999', status: 'REJECTED', errorReason: 'Hóa đơn không tồn tại' }] };
             }
         };
         const res = await executeTool(admin, 'query_failed_sepay', { limit: 5 }, { adminService });

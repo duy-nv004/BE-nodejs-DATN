@@ -60,6 +60,16 @@ const checkBuildingLimit = async (req, res, next) => {
     }
 };
 
+const cleanupUploadedRoomFiles = (req) => {
+    const fs = require('fs');
+    const files = Array.isArray(req?.files) ? req.files : [];
+    for (const f of files) {
+        if (f?.path && !String(f.path).startsWith('http')) {
+            fs.unlink(f.path, () => {});
+        }
+    }
+};
+
 // 2. KIỂM TRA GIỚI HẠN SỐ PHÒNG TRONG MỖI TÒA NHÀ
 const checkRoomLimit = async (req, res, next) => {
     try {
@@ -67,18 +77,21 @@ const checkRoomLimit = async (req, res, next) => {
         const user = req.user;
 
         if (!buildingId) {
+            cleanupUploadedRoomFiles(req);
             return res.status(400).json({ message: "Thiếu thông tin Tòa nhà" });
         }
 
         // Xác minh tòa nhà có tồn tại và thuộc landlord đang gọi hay không
         const building = await Building.findOne({ where: { id: buildingId, landlordId: user.id } });
         if (!building) {
+            cleanupUploadedRoomFiles(req);
             return res.status(404).json({ message: "Tòa nhà không tồn tại hoặc bạn không có quyền truy cập" });
         }
 
         await assertRoomLimit(user, buildingId);
         next();
     } catch (err) {
+        cleanupUploadedRoomFiles(req);
         res.status(err.statusCode || 500).json({ message: err.message });
     }
 };
@@ -241,6 +254,8 @@ const consumeAILimit = async (userId) => {
                 if (!updatedByQuery && typeof user.save === 'function') {
                     await user.save();
                 }
+                const userCache = require('../utils/userCache');
+                await userCache.del(userId).catch(() => {});
                 return;
             }
 
@@ -277,6 +292,8 @@ const consumeAILimit = async (userId) => {
                     await user.save();
                 }
             }
+            const userCache = require('../utils/userCache');
+            await userCache.del(userId).catch(() => {});
         } catch (err) {
             console.error('[checkLimit] Lỗi ghi nhận lượt dùng AI:', err.message);
         }
@@ -294,18 +311,65 @@ const consumeChatLimit = async (userId) => {
                 ? plan.maxChatCallsPerMonth
                 : (DEFAULT_MAX_CHAT_BY_PLAN[user.plan] ?? 20);
 
-            if (max === -1) return;
+            if (max === -1 || max === 0) return;
 
             const period = currentPeriod();
+            const userCache = require('../utils/userCache');
             if (user.lastChatUseMonth !== period) {
                 user.lastChatUseMonth = period;
                 user.chatUseCountThisMonth = 1;
-            } else {
-                user.chatUseCountThisMonth = (user.chatUseCountThisMonth || 0) + 1;
+                let updatedByQuery = false;
+                if (typeof User.update === 'function') {
+                    try {
+                        await User.update(
+                            { lastChatUseMonth: period, chatUseCountThisMonth: 1 },
+                            {
+                                where: {
+                                    id: userId,
+                                    [Op.or]: [
+                                        { lastChatUseMonth: { [Op.ne]: period } },
+                                        { lastChatUseMonth: null }
+                                    ]
+                                }
+                            }
+                        );
+                        updatedByQuery = true;
+                    } catch {}
+                }
+                if (!updatedByQuery && typeof user.save === 'function') {
+                    await user.save();
+                }
+                await userCache.del(userId).catch(() => {});
+                return;
             }
-            if (typeof user.save === 'function') {
-                await user.save();
+
+            const currentCount = user.chatUseCountThisMonth || 0;
+            if (max != null && max > 0 && currentCount >= max) {
+                return;
             }
+
+            const nextCount = currentCount + 1;
+            let updatedByQuery = false;
+            if (typeof User.update === 'function') {
+                try {
+                    const whereCond = { id: userId, lastChatUseMonth: period };
+                    if (max != null && max > 0) {
+                        whereCond.chatUseCountThisMonth = { [Op.lt]: max };
+                    }
+                    await User.update(
+                        { chatUseCountThisMonth: nextCount },
+                        { where: whereCond }
+                    );
+                    updatedByQuery = true;
+                } catch {}
+            }
+            if (!updatedByQuery) {
+                user.chatUseCountThisMonth = nextCount;
+                if (typeof user.save === 'function') {
+                    await user.save();
+                }
+            }
+            await userCache.del(userId).catch(() => {});
         } catch (err) {
             console.error('[checkLimit] Lỗi ghi nhận lượt chat:', err.message);
         }

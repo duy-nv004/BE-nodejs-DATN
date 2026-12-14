@@ -300,13 +300,21 @@ exports.handleWebhook = async (req, res) => {
           }
 
           const formatMoney = (amount) => Number(amount).toLocaleString('vi-VN');
+          const { Op } = require('sequelize');
+          const allInvoices = await Invoice.findAll({
+            where: { contractId: { [Op.in]: contracts.map(c => c.id) } },
+            order: [['year', 'DESC'], ['month', 'DESC']]
+          });
+          const latestInvoiceByContract = new Map();
+          for (const inv of allInvoices || []) {
+            if (!latestInvoiceByContract.has(inv.contractId)) {
+              latestInvoiceByContract.set(inv.contractId, inv);
+            }
+          }
 
           for (const contract of contracts) {
             const roomLabel = contracts.length > 1 ? ` - PHÒNG ${escMd(contract.room?.roomNumber)}` : '';
-            const latestInvoice = await Invoice.findOne({
-              where: { contractId: contract.id },
-              order: [['year', 'DESC'], ['month', 'DESC']]
-            });
+            const latestInvoice = latestInvoiceByContract.get(contract.id) || null;
 
             if (!latestInvoice) {
               await sendTelegramMessage(chatId, `📅 Phòng ${escMd(contract.room?.roomNumber || '')} chưa được tạo hóa đơn nào.`);

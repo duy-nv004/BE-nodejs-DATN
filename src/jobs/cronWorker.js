@@ -85,11 +85,11 @@ const startCronJobs = () => {
     remindOverdueInvoices().catch(() => {});
     releaseExpiredBookingHolds().catch(() => {});
 
-    // Thiết lập chu kỳ
-    const planTimer = setInterval(checkExpiredPlans, 3600000);
-    const contractTimer = setInterval(notifyExpiringContracts, 86400000);
-    const invoiceTimer = setInterval(remindOverdueInvoices, 3600000);
-    const holdTimer = setInterval(releaseExpiredBookingHolds, 300000);
+    // Thiết lập chu kỳ (bọc .catch() tránh UnhandledPromiseRejection nếu job lỗi)
+    const planTimer = setInterval(() => checkExpiredPlans().catch(() => {}), 3600000);
+    const contractTimer = setInterval(() => notifyExpiringContracts().catch(() => {}), 86400000);
+    const invoiceTimer = setInterval(() => remindOverdueInvoices().catch(() => {}), 3600000);
+    const holdTimer = setInterval(() => releaseExpiredBookingHolds().catch(() => {}), 300000);
 
     return {
         stop: () => {

@@ -1,5 +1,6 @@
 const notificationService = require('../services/notificationService');
 const sseService = require('../services/sseService');
+const { sendError } = require('../utils/errors');
 
 exports.streamNotifications = (req, res) => {
     sseService.addClient(req.user.id, req, res);
@@ -10,7 +11,7 @@ exports.getNotifications = async (req, res) => {
         const notifications = await notificationService.getNotifications(req.user.id, req.query);
         res.json(notifications);
     } catch (err) {
-        res.status(500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -23,7 +24,7 @@ exports.markAsRead = async (req, res) => {
         }
         res.json({ message: "Đã đánh dấu đã đọc", notification });
     } catch (err) {
-        res.status(500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -32,6 +33,6 @@ exports.markAllAsRead = async (req, res) => {
         const result = await notificationService.markAllAsRead(req.user.id);
         res.json(result);
     } catch (err) {
-        res.status(500).json({ message: err.message });
+        sendError(res, err);
     }
 };

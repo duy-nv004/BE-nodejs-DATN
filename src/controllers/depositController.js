@@ -1,4 +1,5 @@
 const depositService = require('../services/depositService');
+const { sendError } = require('../utils/errors');
 
 // Lấy lịch sử tiền cọc của một hợp đồng
 exports.getDepositRecords = async (req, res) => {
@@ -6,7 +7,7 @@ exports.getDepositRecords = async (req, res) => {
         const records = await depositService.getDepositRecords(req.user.id, req.params.contractId);
         res.json(records);
     } catch (err) {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -16,6 +17,6 @@ exports.refundDeposit = async (req, res) => {
         const result = await depositService.refundDeposit(req.user.id, req.params.contractId, req.body);
         res.json(result);
     } catch (err) {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };

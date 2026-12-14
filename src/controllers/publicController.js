@@ -53,6 +53,7 @@ exports.getRoomImage = async (req, res) => {
         if (!safePath.startsWith(roomsDir) || !fs.existsSync(safePath)) {
             return res.status(404).json({ message: 'Không tìm thấy ảnh phòng' });
         }
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         res.sendFile(safePath);
     } catch (err) {
         sendError(res, err);

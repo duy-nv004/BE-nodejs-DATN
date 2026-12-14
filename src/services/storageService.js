@@ -121,12 +121,20 @@ const deleteFile = async (fileKey) => {
  * @param {number} expiresInSeconds Thời gian sống của link (giây)
  * @returns {Promise<string>}
  */
+const getSigningSecret = () => {
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+        throw new Error('JWT_SECRET chưa được cấu hình để ký/xác thực URL lưu trữ');
+    }
+    return secret;
+};
+
 const getSignedUrl = async (fileKey, expiresInSeconds = 3600) => {
     if (/^https?:\/\//i.test(String(fileKey || ''))) {
         return fileKey;
     }
     const expiresAt = Date.now() + expiresInSeconds * 1000;
-    const secret = process.env.JWT_SECRET || 'homesync_secure_storage_token';
+    const secret = getSigningSecret();
     const signature = crypto.createHmac('sha256', secret)
         .update(`${fileKey}:${expiresAt}`)
         .digest('hex');
@@ -143,7 +151,7 @@ const verifySignedUrl = (fileKey, expiresAt, signature) => {
     const expNum = Number(expiresAt);
     if (!Number.isFinite(expNum) || Date.now() > expNum) return false;
 
-    const secret = process.env.JWT_SECRET || 'homesync_secure_storage_token';
+    const secret = getSigningSecret();
     const expectedSignature = crypto.createHmac('sha256', secret)
         .update(`${fileKey}:${expiresAt}`)
         .digest('hex');

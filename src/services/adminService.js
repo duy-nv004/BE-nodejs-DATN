@@ -494,10 +494,14 @@ exports.updatePlan = async (planId, updates, adminId) => {
                     attributes: ['id'],
                 })) || [];
                 const { reconcileQuotaLocksForUser } = require('./planQuotaService');
-                for (const l of landlords) {
-                    await reconcileQuotaLocksForUser(l.id, plan.name, { planOverride: plan }).catch((err) => {
-                        console.warn(`[adminService] reconcileQuotaLocksForUser(${l.id}, ${plan.name}) error:`, err?.message);
-                    });
+                const BATCH_SIZE = 10;
+                for (let i = 0; i < landlords.length; i += BATCH_SIZE) {
+                    const chunk = landlords.slice(i, i + BATCH_SIZE);
+                    await Promise.all(chunk.map((l) =>
+                        reconcileQuotaLocksForUser(l.id, plan.name, { planOverride: plan }).catch((err) => {
+                            console.warn(`[adminService] reconcileQuotaLocksForUser(${l.id}, ${plan.name}) error:`, err?.message);
+                        })
+                    ));
                 }
             }
         } catch (err) {

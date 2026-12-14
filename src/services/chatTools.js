@@ -696,9 +696,9 @@ const CHAT_TOOLS = {
         async run(user, params, { adminService: service = adminService } = {}) {
             const limit = params?.limit && Number.isInteger(Number(params.limit)) ? Number(params.limit) : 5;
             const events = await service.getSePayEvents({ status: "REJECTED", pageSize: limit });
-            const list = events?.rows || [];
+            const list = events?.items || [];
             return {
-                count: events?.count || list.length,
+                count: events?.total ?? list.length,
                 events: list.map((e) => ({ id: e.id, content: e.content, transferAmount: e.transferAmount, errorReason: e.errorReason })),
                 message: list.length > 0 ? `Tìm thấy ${list.length} giao dịch SePay bị từ chối gần đây.` : "Không có giao dịch SePay bị lỗi nào."
             };

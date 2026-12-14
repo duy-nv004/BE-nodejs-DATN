@@ -323,11 +323,23 @@ const runBootstrapMigrations = async (sequelize) => {
     'ALTER TABLE Plans MODIFY COLUMN price DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN annualPrice DECIMAL(15,2) DEFAULT 0',
     'ALTER TABLE DepositRecords MODIFY COLUMN amount DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN refundedAmount DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN deductedAmount DECIMAL(15,2) DEFAULT 0',
     'ALTER TABLE Contracts MODIFY COLUMN deposit DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN rentPrice DECIMAL(15,2) NULL, MODIFY COLUMN electricityPrice DECIMAL(15,2) NOT NULL, MODIFY COLUMN waterPrice DECIMAL(15,2) NOT NULL, MODIFY COLUMN internetPrice DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN cleaningPrice DECIMAL(15,2) DEFAULT 0',
-    'ALTER TABLE Invoices MODIFY COLUMN roomPrice DECIMAL(15,2) NULL, MODIFY COLUMN electricityTotal DECIMAL(15,2) NULL, MODIFY COLUMN waterTotal DECIMAL(15,2) NULL, MODIFY COLUMN serviceTotal DECIMAL(15,2) NULL, MODIFY COLUMN repairFee DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN totalAmount DECIMAL(15,2) NULL',
+    'ALTER TABLE Invoices MODIFY COLUMN roomPrice DECIMAL(15,2) NULL, MODIFY COLUMN electricityTotal DECIMAL(15,2) NULL, MODIFY COLUMN waterTotal DECIMAL(15,2) NULL, MODIFY COLUMN serviceTotal DECIMAL(15,2) NULL, MODIFY COLUMN repairFee DECIMAL(15,2) DEFAULT 0, MODIFY COLUMN totalAmount DECIMAL(15,2) NULL, MODIFY COLUMN paidAmount DECIMAL(15,2) DEFAULT 0',
+    'ALTER TABLE Users MODIFY COLUMN plan VARCHAR(50) NOT NULL DEFAULT \'free\'',
   ];
   for (const sql of decimalAlters) {
     await sequelize.query(sql).catch(() => {});
   }
+
+  // 14. Bổ sung các Index truy vấn cao cho hiệu năng Production (P3-01)
+  await ensureIndex(queryInterface, 'Buildings', 'buildings_landlord_idx', ['landlordId']);
+  await ensureIndex(queryInterface, 'Contracts', 'contracts_tenant_status_idx', ['tenantId', 'status']);
+  await ensureIndex(queryInterface, 'Contracts', 'contracts_room_status_idx', ['roomId', 'status']);
+  await ensureIndex(queryInterface, 'Invoices', 'invoices_tenant_paid_idx', ['tenantId', 'isPaid']);
+  await ensureIndex(queryInterface, 'Invoices', 'invoices_contract_idx', ['contractId']);
+  await ensureIndex(queryInterface, 'Notifications', 'notifications_user_read_idx', ['userId', 'isRead']);
+  await ensureIndex(queryInterface, 'SupportRequests', 'support_tenant_status_idx', ['tenantId', 'status']);
+  await ensureIndex(queryInterface, 'SupportRequests', 'support_room_status_idx', ['roomId', 'status']);
+  await ensureIndex(queryInterface, 'PlanUpgradeRequests', 'plan_upgrade_landlord_status_idx', ['landlordId', 'status']);
 };
 
 module.exports = {

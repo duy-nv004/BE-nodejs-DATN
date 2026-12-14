@@ -23,22 +23,27 @@ const { isOfflineOrMockTxError } = require('../utils/errors');
 /**
  * Chạy callback trong transaction nếu DB/stub sẵn sàng; fallback an toàn khi unit test không stub DB.
  */
-const withTransaction = async (fn) => {
+const withTransaction = async (fn, onStateCommitted) => {
+    let result;
     if (sequelize && typeof sequelize.transaction === 'function') {
         try {
-            return await sequelize.transaction(fn);
+            result = await sequelize.transaction(fn);
         } catch (err) {
             if (
                 err?.name === 'SequelizeConnectionRefusedError' ||
                 err?.name === 'SequelizeConnectionError' ||
                 err?.name === 'SequelizeHostNotReachableError'
             ) {
-                return await fn(null);
+                result = await fn(null);
+            } else {
+                throw err;
             }
-            throw err;
         }
+    } else {
+        result = await fn(null);
     }
-    return await fn(null);
+    if (typeof onStateCommitted === 'function') onStateCommitted();
+    return result;
 };
 
 /**
@@ -125,11 +130,14 @@ exports.processWebhookPayload = async (payload) => {
     }
 
     let result;
+    let stateCommitted = false;
     try {
-        result = await processPayload(payload, transferContent, amount);
+        result = await processPayload(payload, transferContent, amount, {
+            onStateCommitted: () => { stateCommitted = true; }
+        });
     } catch (err) {
         if (event) {
-            if (err.afterStateWritten) {
+            if (err.afterStateWritten || stateCommitted) {
                 event.status = 'FAILED';
                 event.errorReason = err.message;
                 await event.save().catch(() => {});
@@ -151,7 +159,7 @@ exports.processWebhookPayload = async (payload) => {
     return result;
 };
 
-const processPayload = async (payload, transferContent, amount) => {
+const processPayload = async (payload, transferContent, amount, { onStateCommitted } = {}) => {
     console.log('🔔 [SePay Webhook Received]:', JSON.stringify(payload, null, 2));
 
     const { transferType } = payload || {};

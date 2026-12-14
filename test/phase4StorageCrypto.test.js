@@ -44,6 +44,9 @@ test('Phase 4 - PII Encryption & Masking (AES-256-GCM)', async (t) => {
 
 test('Phase 4 - Storage Service Abstraction & File Management', async (t) => {
     await t.test('uploadFile lưu file thành công và trả về fileKey cùng url', async () => {
+        const prevSecret = process.env.JWT_SECRET;
+        process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-storage';
+        try {
         const testBuffer = Buffer.from('test-content-datn', 'utf-8');
         const uploadResult = await storageService.uploadFile({
             buffer: testBuffer,
@@ -63,6 +66,10 @@ test('Phase 4 - Storage Service Abstraction & File Management', async (t) => {
         // Xóa file test sau khi upload
         const deleted = await storageService.deleteFile(uploadResult.fileKey);
         assert.strictEqual(deleted, true);
+        } finally {
+            if (prevSecret === undefined) delete process.env.JWT_SECRET;
+            else process.env.JWT_SECRET = prevSecret;
+        }
     });
 });
 

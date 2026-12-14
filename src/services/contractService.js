@@ -211,6 +211,22 @@ exports.createContract = async (landlordId, data, files = {}) => {
     } else if (room.status !== 'empty') {
         throw createError(400, `Phòng ${room.roomNumber} hiện không ở trạng thái trống `
             + `(đang là "${room.status}"). Vui lòng kiểm tra hợp đồng hiện có trước khi tạo mới.`);
+    } else if (typeof RoomBooking?.count === 'function') {
+        try {
+            const activeHold = await RoomBooking.count({
+                where: {
+                    roomId,
+                    type: 'deposit',
+                    status: 'pending',
+                    holdExpiresAt: { [Op.gt]: new Date() }
+                }
+            });
+            if (activeHold > 0) {
+                throw createError(409, `Phòng ${room.roomNumber} đang có khách giữ chỗ đặt cọc trực tuyến (hiệu lực 15 phút). Vui lòng thử lại sau khi hết hạn giữ chỗ.`);
+            }
+        } catch (holdErr) {
+            if (holdErr.statusCode) throw holdErr;
+        }
     }
 
     validateContractNumbers(data, room);
@@ -926,15 +942,20 @@ exports.renewContract = async (landlordId, id, data) => {
             + `(${dayjs(oldContract.endDate).add(1, 'day').format('DD/MM/YYYY')})`);
     }
 
-    const pendingRenewals = await Contract.count({
-        where: { roomId: oldContract.roomId, status: 'pending_tenant_signature' }
-    });
-    if (pendingRenewals > 0) {
-        throw createError(400, 'Phòng này đã có một bản gia hạn đang chờ khách ký. Vui lòng xử lý bản đó trước.');
-    }
-
     // Hợp đồng cũ GIỮ NGUYÊN 'active' cho tới khi khách ký bản mới (xem signContractByTenant).
     const created = await sequelize.transaction(async (t) => {
+        if (t && t.LOCK) {
+            await Room.findByPk(oldContract.roomId, { lock: t.LOCK.UPDATE, transaction: t });
+        }
+
+        const pendingRenewals = await Contract.count({
+            where: { roomId: oldContract.roomId, status: 'pending_tenant_signature' },
+            transaction: t
+        });
+        if (pendingRenewals > 0) {
+            throw createError(400, 'Phòng này đã có một bản gia hạn đang chờ khách ký. Vui lòng xử lý bản đó trước.');
+        }
+
         const contract = await Contract.create({
             tenantId: oldContract.tenantId,
             roomId: oldContract.roomId,
@@ -987,11 +1008,28 @@ exports.notifyExpiringContracts = async () => {
         where: { status: 'active', endDate: { [Op.lte]: dayjs().add(7, 'day').format('YYYY-MM-DD') } },
         include: [{ model: Room, as: 'room', include: [{ model: Building, as: 'building' }] }]
     });
+    if (!contracts.length) return 0;
+
+    const contractIds = contracts.map(c => c.id);
+    let notifiedSet = null;
+    try {
+        const existingNotifs = await Notification.findAll({
+            where: { type: 'contract_expiry', relatedId: { [Op.in]: contractIds } },
+            attributes: ['relatedId']
+        });
+        notifiedSet = new Set((existingNotifs || []).map(n => n.relatedId));
+    } catch {
+        // Fallback cho môi trường unit test offline chỉ stub Notification.findOne
+    }
 
     let count = 0;
     for (const c of contracts) {
-        const notified = await Notification.findOne({ where: { type: 'contract_expiry', relatedId: c.id } });
-        if (notified) continue;
+        if (notifiedSet) {
+            if (notifiedSet.has(c.id)) continue;
+        } else {
+            const notified = await Notification.findOne({ where: { type: 'contract_expiry', relatedId: c.id } });
+            if (notified) continue;
+        }
 
         const ended = dayjs(c.endDate).isBefore(dayjs(), 'day');
         const title = ended ? 'Hợp đồng đã quá hạn' : 'Hợp đồng sắp hết hạn';

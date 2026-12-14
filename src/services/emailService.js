@@ -22,12 +22,14 @@ const transporter = nodemailer.createTransport({
  * @param {string} newPassword - Mật khẩu mới được cấp
  * @returns {string} HTML string
  */
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 const buildNewPasswordHtml = (name, newPassword) => `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px; color: #1a202c;">
         <h2 style="color: #0f172a; margin-top: 0; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px;">
             Mở khóa tài khoản thành công!
         </h2>
-        <p>Xin chào <b>${name}</b>,</p>
+        <p>Xin chào <b>${escapeHtml(name)}</b>,</p>
         <p>Tài khoản chủ nhà của bạn trên hệ thống quản lý <b>HomeSync</b> đã được phê duyệt mở khóa bởi quản trị viên.</p>
         <p>Chúng tôi đã cấp lại một mật khẩu ngẫu nhiên mới để bạn có thể đăng nhập lại vào hệ thống:</p>
         <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; padding: 16px; border-radius: 8px; font-size: 20px; font-weight: bold; text-align: center; letter-spacing: 1.5px; color: #f5222d; margin: 24px 0;">
@@ -71,8 +73,6 @@ exports.sendNewPasswordEmail = async (toEmail, landlordName, newPassword) => {
         return false;
     }
 };
-
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /**
  * T2.17: báo cho chủ nhà biết khiếu nại mở khóa bị từ chối và lý do.

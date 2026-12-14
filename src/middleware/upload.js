@@ -7,6 +7,29 @@ const storageService = require('../services/storageService');
 if (!fs.existsSync('./uploads')) fs.mkdirSync('./uploads');
 
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const MIME_TO_EXT = {
+    'image/jpeg': '.jpg',
+    'image/png': '.png',
+    'image/webp': '.webp',
+};
+const ALLOWED_EXTS = ['.jpg', '.jpeg', '.png', '.webp'];
+
+const hasValidImageMagicBytes = (buf, mimetype) => {
+    if (!Buffer.isBuffer(buf) || buf.length < 4) return false;
+    if (mimetype === 'image/jpeg') {
+        return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    }
+    if (mimetype === 'image/png') {
+        return buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+            && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a;
+    }
+    if (mimetype === 'image/webp') {
+        return buf.length >= 12
+            && buf.subarray(0, 4).toString('ascii') === 'RIFF'
+            && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+    }
+    return false;
+};
 
 // Ảnh sự cố lưu riêng ở uploads/support/ (S1). Từ R4 thư mục này KHÔNG còn public:
 // ảnh chỉ tải được qua /api/support/:requestId/images/:filename sau khi kiểm quyền.
@@ -18,7 +41,8 @@ if (!fs.existsSync('./uploads/cccd')) fs.mkdirSync('./uploads/cccd', { recursive
 if (!fs.existsSync('./uploads/rooms')) fs.mkdirSync('./uploads/rooms', { recursive: true });
 
 const fileFilter = (req, file, cb) => {
-    if (!ALLOWED_MIME_TYPES.includes(file.mimetype)) {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (!ALLOWED_MIME_TYPES.includes(file.mimetype) || !ALLOWED_EXTS.includes(ext)) {
         return cb(new Error('Chỉ chấp nhận ảnh định dạng JPG, PNG hoặc WEBP.'));
     }
     cb(null, true);
@@ -27,11 +51,10 @@ const fileFilter = (req, file, cb) => {
 const makeUpload = (dir, maxFiles = 2) => multer({
     storage: multer.diskStorage({
         destination: (req, file, cb) => cb(null, dir),
-        // Tên ngẫu nhiên thay vì Date.now(): hai ảnh upload trong cùng một mili-giây
-        // sẽ ghi đè lên nhau, và tên gốc do người dùng đặt có thể chứa ký tự phá đường dẫn.
+        // Tên ngẫu nhiên + ép đuôi theo MIME allowlist để chặn Stored XSS (.html/.svg)
         filename: (req, file, cb) => {
-            const ext = path.extname(file.originalname).toLowerCase();
-            cb(null, `${Date.now()}-${crypto.randomUUID()}${ext}`);
+            const safeExt = MIME_TO_EXT[file.mimetype] || '.jpg';
+            cb(null, `${Date.now()}-${crypto.randomUUID()}${safeExt}`);
         }
     }),
     limits: {
@@ -56,6 +79,9 @@ const wrapCloudinary = (multerInstance, folder) => {
                 }
                 await Promise.all(
                     list.map(async (file) => {
+                        if (file.buffer && !hasValidImageMagicBytes(file.buffer, file.mimetype)) {
+                            throw new Error('Nội dung file không khớp định dạng ảnh JPG, PNG hoặc WEBP.');
+                        }
                         const uploaded = await storageService.uploadBufferToCloudinary(file.buffer, folder);
                         file.filename = uploaded.secureUrl;
                         file.path = uploaded.secureUrl;
@@ -94,5 +120,6 @@ const upload = makeUpload('uploads/');
 upload.support = makePersistentUpload('uploads/support/', 'support');
 upload.cccd = makePersistentUpload('uploads/cccd/', 'cccd');
 upload.rooms = makePersistentUpload('uploads/rooms/', 'rooms', 5);
+upload.hasValidImageMagicBytes = hasValidImageMagicBytes;
 
 module.exports = upload;

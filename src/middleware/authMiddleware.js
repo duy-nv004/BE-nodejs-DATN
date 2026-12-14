@@ -73,9 +73,8 @@ const createProtect = ({ allowQueryToken = false } = {}) => async (req, res, nex
             return res.status(403).json({ code: 'ACCOUNT_LOCKED', message: `Tài khoản của bạn đã bị khóa bởi quản trị viên${req.user.lockReason ? `. Lý do: ${req.user.lockReason}` : ''}` });
         }
 
-        // Tự động kiểm tra hết hạn gói cước -> Chỉ áp dụng cho tài khoản Chủ nhà (Landlord)
-        // Bỏ qua với Tenant và Admin để tiết kiệm chi phí truy vấn CSDL trên mỗi request
-        if (req.user.roleData?.name === 'landlord') {
+        // Tự động kiểm tra hết hạn gói cước -> Chỉ áp dụng cho Landlord dùng gói trả phí có planExpiresAt
+        if (req.user.roleData?.name === 'landlord' && req.user.plan !== 'free' && req.user.planExpiresAt) {
             try {
                 const planService = require('../services/planService');
                 const { expired, oldPlan } = await planService.syncExpiredPlan(req.user);

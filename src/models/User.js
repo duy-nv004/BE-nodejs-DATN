@@ -24,7 +24,7 @@ const User = sequelize.define('User', {
         allowNull: false,
         references: { model: Role, key: 'id' }
     },
-    plan: { type: DataTypes.ENUM('free', 'basic', 'pro'), defaultValue: 'free' },
+    plan: { type: DataTypes.STRING(50), defaultValue: 'free' },
     planExpiresAt: { type: DataTypes.DATEONLY, allowNull: true },
     billingCycle: { type: DataTypes.ENUM('monthly', 'annual'), allowNull: true },
     planSource: { type: DataTypes.ENUM('sepay', 'admin'), allowNull: true },

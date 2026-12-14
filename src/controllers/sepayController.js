@@ -1,5 +1,6 @@
 const sepayService = require('../services/sepayService');
 const { systemBank } = require('../utils/bank');
+const { sendError } = require('../utils/errors');
 const crypto = require('crypto');
 
 const timingSafeEqual = (a, b) => {
@@ -40,7 +41,7 @@ exports.handleWebhook = async (req, res) => {
         res.status(200).json(result);
     } catch (error) {
         console.error('❌ [SePay Webhook Error]:', error);
-        res.status(500).json({ success: false, message: error.message });
+        sendError(res, error);
     }
 };
 

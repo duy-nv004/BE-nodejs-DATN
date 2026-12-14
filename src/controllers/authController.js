@@ -153,7 +153,8 @@ exports.getPlans = async (req, res) => {
         const plans = await Plan.findAll({ order: [['id', 'ASC']] });
         res.json(plans);
     } catch (err) {
-        res.status(500).json({ message: err.message });
+        const { sendError } = require('../utils/errors');
+        sendError(res, err);
     }
 };
 
@@ -275,7 +276,8 @@ exports.upgradeRequest = async (req, res) => {
             user: userPayload
         });
     } catch (err) {
-        res.status(500).json({ message: err.message });
+        const { sendError } = require('../utils/errors');
+        sendError(res, err);
     }
 };
 

@@ -301,8 +301,14 @@ exports.getPublicRooms = async (query = {}) => {
 // 2. TỔNG HỢP DANH MỤC ĐỊA ĐIỂM CÓ PHÒNG TRỐNG (KẾT HỢP DANH MỤC MẶC ĐỊNH + DB)
 exports.getPublicLocations = async () => {
     const emptyRooms = await Room.findAll({
-        where: { status: 'empty' },
-        include: [{ model: Building, as: 'building', required: true }]
+        where: { status: 'empty', isPlanLocked: false },
+        include: [{
+            model: Building,
+            as: 'building',
+            required: true,
+            where: { isPlanLocked: false },
+            include: [{ model: User, as: 'landlord', attributes: ['id'], where: { status: 'active' }, required: true }]
+        }]
     });
 
     const citiesSet = new Set();
@@ -368,11 +374,14 @@ exports.getPublicLocations = async () => {
 
 // 3. CHI TIẾT 1 PHÒNG CÔNG KHAI
 exports.getPublicRoomDetail = async (roomId) => {
-    const room = await Room.findByPk(roomId, {
+    const room = await Room.findOne({
+        where: { id: roomId, status: 'empty', isPlanLocked: false },
         include: [
             {
                 model: Building,
                 as: 'building',
+                required: true,
+                where: { isPlanLocked: false },
                 include: [
                     { model: Service, as: 'service', required: false },
                     { model: User, as: 'landlord', attributes: ['id', 'name', 'phone'], where: { status: 'active' }, required: true }
@@ -420,7 +429,8 @@ const findOrProvisionTenant = async ({ guestName, guestPhone, guestEmail, passwo
         if (tenant.status === 'locked') {
             throw createError(403, 'Tài khoản gắn với số điện thoại này đang bị khóa');
         }
-        if (!tenant.ownerId && landlordId) {
+        // Chỉ gán ownerId nếu chính chủ tài khoản đã đăng nhập xác thực, tránh ATO qua SĐT công khai
+        if (!tenant.ownerId && landlordId && authenticatedUserId && Number(authenticatedUserId) === Number(tenant.id)) {
             tenant.ownerId = landlordId;
             await tenant.save(txOpts);
         }
@@ -650,6 +660,12 @@ exports.markBookingTransferred = async (bookingId, lookupToken) => {
     if (booking.type !== 'deposit') {
         throw createError(400, 'Chỉ yêu cầu đặt cọc mới có xác nhận chuyển khoản');
     }
+    if (['cancelled', 'rejected', 'contract_created'].includes(booking.status)) {
+        throw createError(409, 'Yêu cầu đặt cọc này đã bị hủy, từ chối hoặc đã lập hợp đồng.');
+    }
+    if (booking.holdExpiresAt && new Date(booking.holdExpiresAt) < new Date() && booking.paymentStatus === 'unpaid') {
+        throw createError(409, 'Thời gian giữ chỗ 15 phút đã hết hạn. Vui lòng tạo yêu cầu đặt cọc mới.');
+    }
     if (booking.paymentStatus === 'unpaid') {
         booking.paymentStatus = 'pending';
         await booking.save();
@@ -731,6 +747,12 @@ exports.updateBookingStatus = async (landlordId, bookingId, { status, note, forf
         if (booking.status === 'contract_created') {
             throw createError(400, 'Đặt phòng này đã được lập hợp đồng');
         }
+        if (['cancelled', 'rejected'].includes(booking.status)) {
+            throw createError(400, 'Không thể khôi phục yêu cầu đặt phòng đã hủy hoặc bị từ chối');
+        }
+        if (status === 'deposit_paid' && booking.type !== 'deposit') {
+            throw createError(400, 'Chỉ yêu cầu đặt cọc mới có thể chuyển sang trạng thái đã nhận cọc');
+        }
 
         const prevStatus = booking.status;
         const room = booking.room || await Room.findByPk(booking.roomId, txOpts);
@@ -748,6 +770,12 @@ exports.updateBookingStatus = async (landlordId, bookingId, { status, note, forf
             if (room && room.status !== 'reserved') {
                 room.status = 'reserved';
                 await room.save(txOpts);
+            }
+            if (typeof RoomBooking.update === 'function') {
+                await RoomBooking.update(
+                    { status: 'cancelled' },
+                    { where: { roomId: booking.roomId, id: { [Op.ne]: booking.id }, status: 'pending' }, ...txOpts }
+                ).catch(() => {});
             }
         } else if (status === 'rejected' || status === 'cancelled') {
             booking.status = status;

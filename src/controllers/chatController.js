@@ -52,6 +52,9 @@ exports.execute = async (req, res) => {
         if (dedupKey && executedActions.has(dedupKey)) {
             return res.status(409).json({ message: 'Thao tác này đã được thực hiện trước đó.' });
         }
+        if (actionId) {
+            await chatService.verifyAndConsumePendingAction(actionId, req.user?.id, tool);
+        }
 
         const result = await chatTools.executeTool(req.user, tool, params || {});
         if (dedupKey) {

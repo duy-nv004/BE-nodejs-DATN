@@ -514,8 +514,8 @@ exports.updatePaymentStatus = async (
         throw createError(400, "Hóa đơn đã được cấn trừ vào tiền cọc, không thể hủy xác nhận");
     }
 
-    // T1.5: Hóa đơn thanh toán qua SePay muốn hủy xác nhận phải có cancelReason >= 5 ký tự
-    if (!isPaid && invoice.isPaid && invoice.paymentMethod === 'sepay') {
+    // T1.5: Hóa đơn thanh toán qua SePay muốn hủy xác nhận (kể cả partial) phải có cancelReason >= 5 ký tự
+    if (!isPaid && (invoice.isPaid || Number(invoice.paidAmount || 0) > 0) && invoice.paymentMethod === 'sepay') {
         const trimmedReason = typeof cancelReason === 'string' ? cancelReason.trim() : '';
         if (trimmedReason.length < 5) {
             throw createError(409, "Hóa đơn đã thanh toán tự động qua SePay, vui lòng nhập lý do hủy xác nhận (tối thiểu 5 ký tự).");
@@ -602,7 +602,7 @@ const ownedRoomInclude = (landlordId, buildingWhere = {}) => ({
 });
 
 // DANH SÁCH HÓA ĐƠN CỦA CHỦ NHÀ (I1)
-exports.listInvoices = async (landlordId, { month, year, status, buildingId } = {}) => {
+exports.listInvoices = async (landlordId, { month, year, status, buildingId, page, limit } = {}) => {
     const where = {};
     if (month && month !== 'all') where.month = Number(month);
     if (year) where.year = Number(year);
@@ -614,14 +614,22 @@ exports.listInvoices = async (landlordId, { month, year, status, buildingId } = 
         where.dueDate = { [Op.lt]: dayjs().format('YYYY-MM-DD') };
     }
 
-    return Invoice.findAll({
+    const findOpts = {
         where,
         include: [
             ownedRoomInclude(landlordId, buildingId ? { id: Number(buildingId) } : {}),
             { model: User, as: 'tenant', attributes: ['id', 'name', 'phone'] },
         ],
         order: [['year', 'DESC'], ['month', 'DESC']],
-    });
+    };
+    if (page != null || limit != null) {
+        const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
+        const safePage = Math.max(Number(page) || 1, 1);
+        findOpts.limit = safeLimit;
+        findOpts.offset = (safePage - 1) * safeLimit;
+    }
+
+    return Invoice.findAll(findOpts);
 };
 
 // XÓA HÓA ĐƠN CHƯA THU (I1 / T1.5) — để chủ nhà xuất lại khi nhập sai chỉ số.
@@ -641,7 +649,7 @@ exports.deleteInvoice = async (invoiceId, landlordId) => {
         where: {
             [Op.or]: [
                 { invoiceId: invoice.id },
-                { content: { [Op.like]: `%HD ${invoice.id}%` } }
+                { content: { [Op.regexp]: `\\bHD\\s*${invoice.id}\\b` } }
             ],
             createdAt: { [Op.gte]: dayjs().subtract(24, 'hour').toDate() }
         }

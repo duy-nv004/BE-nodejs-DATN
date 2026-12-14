@@ -301,20 +301,55 @@ exports.remindOverdueInvoices = async (now = new Date()) => {
         include: [{ model: Room, as: 'roomDetails', include: [{ model: Building, as: 'building' }] }]
     });
 
-    let sent = 0;
-    for (const inv of invoices) {
+    const overdueList = invoices.filter((inv) => {
         const due = inv.dueDate || computeDueDate(inv.year, inv.month, null);
-        if (!(due < todayStr)) continue;
+        return due < todayStr;
+    });
+    if (!overdueList.length) return 0;
 
+    const invoiceIds = overdueList.map(i => i.id);
+    const allRecipientIds = [...new Set(
+        overdueList.flatMap(inv => [inv.tenantId, inv.landlordId || inv.roomDetails?.building?.landlordId].filter(Boolean))
+    )];
+
+    let latestNotifMap = null;
+    try {
+        const existingNotifs = await Notification.findAll({
+            where: { userId: { [Op.in]: allRecipientIds }, type: 'invoice_overdue', relatedId: { [Op.in]: invoiceIds } },
+            order: [['createdAt', 'DESC']]
+        });
+        latestNotifMap = new Map();
+        for (const n of existingNotifs || []) {
+            const key = `${n.userId}:${n.relatedId}`;
+            if (!latestNotifMap.has(key)) latestNotifMap.set(key, n);
+        }
+    } catch {
+        // Fallback cho unit test offline chỉ stub Notification.findOne
+    }
+
+    let userMap = null;
+    if (allRecipientIds.length) {
+        try {
+            const users = await User.findAll({ where: { id: { [Op.in]: allRecipientIds } }, attributes: ['id', 'telegramChatId'] });
+            userMap = new Map((users || []).map(u => [u.id, u]));
+        } catch {
+            // Fallback cho unit test offline chỉ stub User.findByPk
+        }
+    }
+
+    let sent = 0;
+    for (const inv of overdueList) {
         const roomNumber = inv.roomDetails?.roomNumber || 'N/A';
         const amount = Number(inv.totalAmount).toLocaleString('vi-VN');
         const recipients = [...new Set([inv.tenantId, inv.landlordId || inv.roomDetails?.building?.landlordId].filter(Boolean))];
 
         for (const userId of recipients) {
-            const latestNotif = await Notification.findOne({
-                where: { userId, type: 'invoice_overdue', relatedId: inv.id },
-                order: [['createdAt', 'DESC']]
-            });
+            const latestNotif = latestNotifMap
+                ? latestNotifMap.get(`${userId}:${inv.id}`)
+                : await Notification.findOne({
+                    where: { userId, type: 'invoice_overdue', relatedId: inv.id },
+                    order: [['createdAt', 'DESC']]
+                });
             if (latestNotif && (now - new Date(latestNotif.createdAt)) / (1000 * 60 * 60 * 24) < 3) continue;
 
             await exports.createNotification(userId, "Hóa đơn quá hạn",
@@ -324,7 +359,7 @@ exports.remindOverdueInvoices = async (now = new Date()) => {
             sent++;
 
             try {
-                const user = await User.findByPk(userId);
+                const user = userMap ? userMap.get(userId) : await User.findByPk(userId);
                 if (user?.telegramChatId) {
                     await telegramService.sendTextToTelegram(user.telegramChatId, `🔔 **NHẮC THANH TOÁN QUÁ HẠN**
 

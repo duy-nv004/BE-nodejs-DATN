@@ -67,7 +67,7 @@ const Invoice = sequelize.define('Invoice', {
     },
     // Hạn đóng tiền và thông tin thanh toán
     dueDate: { type: DataTypes.DATEONLY, allowNull: true },
-    paidAmount: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0 },
+    paidAmount: { type: DataTypes.DECIMAL(15, 2), defaultValue: 0 },
     paidAt: { type: DataTypes.DATE, allowNull: true },
     paymentMethod: { type: DataTypes.STRING(20), allowNull: true }, // cash | bank_transfer | sepay | deposit
     // Chỉ số và đơn giá chốt vào hóa đơn (hóa đơn cũ để null)

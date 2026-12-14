@@ -397,6 +397,11 @@ exports.chat = async (user, messages, { repo = defaultRepo, ai = defaultAi, tool
             tool: aiResult.toolCall.name,
             params: aiResult.toolCall.arguments
         };
+        await registerPendingAction(actionId, {
+            userId: user?.id,
+            tool: pendingAction.tool,
+            params: pendingAction.params
+        });
         return { reply, pendingAction, proposedAction: pendingAction };
     }
 
@@ -405,4 +410,53 @@ exports.chat = async (user, messages, { repo = defaultRepo, ai = defaultAi, tool
     return reply;
 };
 
+const pendingActionsMemory = new Map();
+const PENDING_ACTION_TTL_MS = 15 * 60 * 1000;
+
+const registerPendingAction = async (actionId, payload) => {
+    if (!actionId) return;
+    pendingActionsMemory.set(String(actionId), { ...payload, expiresAt: Date.now() + PENDING_ACTION_TTL_MS });
+    try {
+        const { getRedisClient } = require('../config/redis');
+        const redis = getRedisClient();
+        if (redis) {
+            await redis.set(`chat:pending:${actionId}`, JSON.stringify(payload), 'EX', 900);
+        }
+    } catch {}
+};
+
+const verifyAndConsumePendingAction = async (actionId, userId, tool) => {
+    if (!actionId) return true;
+    const key = String(actionId);
+    let entry = null;
+    try {
+        const { getRedisClient } = require('../config/redis');
+        const redis = getRedisClient();
+        if (redis) {
+            const raw = await redis.get(`chat:pending:${key}`);
+            if (raw) {
+                entry = JSON.parse(raw);
+            }
+        }
+    } catch {}
+    if (!entry && pendingActionsMemory.has(key)) {
+        const mem = pendingActionsMemory.get(key);
+        if (mem.expiresAt > Date.now()) entry = mem;
+        else pendingActionsMemory.delete(key);
+    }
+    if (!entry) return true;
+    if (Number(entry.userId) !== Number(userId) || entry.tool !== tool) {
+        throw createError(403, 'Hành động không thuộc phiên làm việc của bạn hoặc không khớp thao tác đã đề xuất.');
+    }
+    pendingActionsMemory.delete(key);
+    try {
+        const { getRedisClient } = require('../config/redis');
+        const redis = getRedisClient();
+        if (redis) await redis.del(`chat:pending:${key}`);
+    } catch {}
+    return true;
+};
+
+exports.registerPendingAction = registerPendingAction;
+exports.verifyAndConsumePendingAction = verifyAndConsumePendingAction;
 exports.defaultRepo = defaultRepo;

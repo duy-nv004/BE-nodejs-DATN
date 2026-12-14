@@ -343,31 +343,34 @@ exports.getRooms = async (arg1, arg2, arg3) => {
         }
     }
 
+    const isLightweight = query && (query.lightweight === true || query.lightweight === 'true');
     const isPaged = query && (query.page != null || query.limit != null);
+    const includes = [
+        {
+            model: Building,
+            as: 'building',
+            where: buildingWhere,
+            attributes: ['id', 'name']
+        },
+        {
+            model: Contract,
+            as: 'contracts',
+            required: false,
+            where: { status: 'active' },
+            include: [
+                {
+                    model: User,
+                    as: 'tenant',
+                    attributes: ['id', 'name', 'phone']
+                }
+            ]
+        },
+    ];
+    if (!isLightweight) {
+        includes.push(invoiceInclude, readingInclude);
+    }
     const findOpts = {
-        include: [
-            {
-                model: Building,
-                as: 'building',
-                where: buildingWhere,
-                attributes: ['id', 'name']
-            },
-            {
-                model: Contract,
-                as: 'contracts',
-                required: false,
-                where: { status: 'active' },
-                include: [
-                    {
-                        model: User,
-                        as: 'tenant',
-                        attributes: ['id', 'name', 'phone']
-                    }
-                ]
-            },
-            invoiceInclude,
-            readingInclude
-        ],
+        include: includes,
         order: [['roomNumber', 'ASC']]
     };
 
@@ -666,9 +669,17 @@ exports.deleteTenant = async (landlordId, tenantId) => {
         SupportRequest.count({ where: { tenantId } })
     ]);
     if (contracts + invoices + supports > 0) {
+        const userCache = require('../utils/userCache');
+        const RefreshToken = require('../models/RefreshToken');
         tenant.status = 'locked';
         tenant.lockReason = 'Chủ nhà đã ngưng quản lý tài khoản';
+        tenant.tokenVersion = Number(tenant.tokenVersion || 0) + 1;
         await tenant.save();
+        await RefreshToken.update(
+            { isRevoked: true, revokedReason: 'account_locked' },
+            { where: { userId: tenant.id, isRevoked: false } }
+        ).catch(() => {});
+        await userCache.del(tenant.id);
         return { message: 'Đã khóa tài khoản (giữ lịch sử hợp đồng/hóa đơn)' };
     }
 
@@ -729,8 +740,12 @@ exports.resetTenantPassword = async (landlordId, tenantId) => {
     // Kiểm tra quyền quản lý: là ownerId hoặc khách đang có hợp đồng tại tòa nhà của chủ nhà
     let hasAccess = tenant.ownerId === landlordId;
     if (!hasAccess) {
+        const { Op } = require('sequelize');
         const contractCount = await Contract.count({
-            where: { tenantId: tenant.id },
+            where: {
+                tenantId: tenant.id,
+                status: { [Op.in]: ['active', 'pending_tenant_signature'] }
+            },
             include: [{ model: Room, as: 'room', required: true, include: [{ model: Building, as: 'building', where: { landlordId }, required: true }] }]
         });
         hasAccess = contractCount > 0;

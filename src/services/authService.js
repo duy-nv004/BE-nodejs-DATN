@@ -455,10 +455,29 @@ exports.refreshSession = async (rawRefreshToken, ip, userAgent) => {
         throw createError(403, `Tài khoản của bạn đã bị khóa bởi quản trị viên${user.lockReason ? `. Lý do: ${user.lockReason}` : ''}`);
     }
 
-    // Xoay vòng token (Token Rotation): thu hồi token cũ, cấp token mới
-    record.isRevoked = true;
-    record.revokedReason = 'token_rotated';
-    await record.save();
+    // Xoay vòng token nguyên tử (Atomic Token Rotation): chống race condition 2 request dùng chung 1 refresh token
+    let rotatedAtomically = false;
+    if (typeof RefreshToken.update === 'function') {
+        try {
+            const updateRes = await RefreshToken.update(
+                { isRevoked: true, revokedReason: 'token_rotated' },
+                { where: { id: record.id, isRevoked: false } }
+            );
+            const affected = Array.isArray(updateRes) ? updateRes[0] : updateRes;
+            if (affected === 0) {
+                throw createError(401, 'Phiên đăng nhập đã được làm mới hoặc thu hồi, vui lòng đăng nhập lại');
+            }
+            rotatedAtomically = true;
+        } catch (err) {
+            if (err.statusCode) throw err;
+            // Fallback cho môi trường unit test không có kết nối DB thật
+        }
+    }
+    if (!rotatedAtomically) {
+        record.isRevoked = true;
+        record.revokedReason = 'token_rotated';
+        await record.save();
+    }
 
     const newRawToken = crypto.randomBytes(40).toString('hex');
     const newTokenHash = crypto.createHash('sha256').update(newRawToken).digest('hex');

@@ -2,6 +2,7 @@ const fs = require('fs');
 const tenantService = require('../services/tenantService');
 const supportService = require('../services/supportService');
 const contractService = require('../services/contractService');
+const { sendError } = require('../utils/errors');
 
 // 1. LẤY TỔNG QUAN DASHBOARD
 exports.getDashboardSummary = async (req, res) => {
@@ -9,7 +10,7 @@ exports.getDashboardSummary = async (req, res) => {
         const result = await tenantService.getDashboardSummary(req.user.id, req.query.contractId || null);
         res.json(result);
     } catch (err) {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -19,7 +20,7 @@ exports.getInvoices = async (req, res) => {
         const result = await tenantService.getInvoices(req.user.id);
         res.json(result);
     } catch (err) {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -29,7 +30,7 @@ exports.getSupportRequests = async (req, res) => {
         const result = await supportService.getTenantRequests(req.user.id);
         res.json(result);
     } catch (err) {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -51,7 +52,7 @@ exports.signContract = async (req, res) => {
         for (const f of Object.values(req.files || {}).flat()) {
             if (f?.path) fs.unlink(f.path, () => {});
         }
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -61,7 +62,7 @@ exports.createContractRequest = async (req, res) => {
         const result = await contractService.createTenantRequest(req.user.id, req.params.id, req.body || {});
         res.status(201).json(result);
     } catch (err) {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -69,7 +70,7 @@ exports.getContractRequests = async (req, res) => {
     try {
         res.json(await contractService.getTenantRequests(req.user.id));
     } catch (err) {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -78,7 +79,7 @@ exports.listOccupants = async (req, res) => {
     try {
         res.json(await contractService.listOccupants({ id: req.user.id, role: 'tenant' }, req.params.id));
     } catch (err) {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -89,7 +90,7 @@ exports.addOccupant = async (req, res) => {
     } catch (err) {
         // Thêm người ở lỗi -> xóa ảnh CCCD vừa upload để không để lại file mồ côi
         for (const f of Object.values(req.files || {}).flat()) fs.unlink(f.path, () => {});
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -101,7 +102,7 @@ exports.rejectContract = async (req, res) => {
         const result = await contractService.rejectContractByTenant(req.user.id, id, reason);
         res.json({ message: 'Đã từ chối ký hợp đồng.', contract: result });
     } catch (err) {
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };
 
@@ -119,6 +120,6 @@ exports.createSupportRequest = async (req, res) => {
                 fs.unlink(f.path, () => {});
             }
         });
-        res.status(err.statusCode || 500).json({ message: err.message });
+        sendError(res, err);
     }
 };
