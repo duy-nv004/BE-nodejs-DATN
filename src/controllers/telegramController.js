@@ -878,7 +878,7 @@ exports.handleWebhook = async (req, res) => {
         const fileResp = await axios.get(`https://api.telegram.org/file/bot${token}/${filePath}`, { responseType: 'arraybuffer' });
         const buffer = Buffer.from(fileResp.data);
         const ocr = await aiService.readMeterFromImage(buffer, 'image/jpeg');
-        const detectedValue = ocr?.value;
+        const detectedValue = ocr?.readingValue ?? ocr?.value;
 
         if (detectedValue == null || Number.isNaN(Number(detectedValue))) {
           await sendTelegramMessage(
@@ -1189,25 +1189,37 @@ const saveTenantMeterReadingAndAutoInvoice = async ({ chatId, user, roomId, mete
   if (existingInvoice) return;
 
   try {
-    const { invoice, qrCodeUrl } = await invoiceService.generateInvoice(
+    const generated = await invoiceService.generateInvoice(
       { contractId: contract.id, roomId, month, year },
       landlordId
     );
+    const genInvoice = generated?.invoice || {};
+    const fullInvoice = genInvoice.totalAmount !== undefined
+      ? genInvoice
+      : (genInvoice.id ? await Invoice.findByPk(genInvoice.id) : null);
+    const invoiceId = fullInvoice?.id || genInvoice.id;
+    const qrCodeUrl = generated?.qrCodeUrl || genInvoice.qrCode || fullInvoice?.qrCodeUrl || null;
+    const totalAmount = fullInvoice?.totalAmount ?? genInvoice.total ?? 0;
+    const roomPrice = fullInvoice?.roomPrice ?? 0;
+    const electricityTotal = fullInvoice?.electricityTotal ?? 0;
+    const waterTotal = fullInvoice?.waterTotal ?? 0;
+    const serviceTotal = fullInvoice?.serviceTotal ?? 0;
+
     const fmt = (v) => Number(v || 0).toLocaleString('vi-VN');
     const msg =
       `🧾 **HÓA ĐƠN THÁNG ${month}/${year} — PHÒNG ${escMd(contract.room.roomNumber)}**\n` +
       `----------------------------------\n` +
-      `💰 **Tổng tiền:** ${fmt(invoice.totalAmount)} VNĐ\n` +
-      `- Tiền phòng: ${fmt(invoice.roomPrice)} VNĐ\n` +
-      `- Tiền điện: ${fmt(invoice.electricityTotal)} VNĐ\n` +
-      `- Tiền nước: ${fmt(invoice.waterTotal)} VNĐ\n` +
-      `- Dịch vụ: ${fmt(invoice.serviceTotal)} VNĐ\n\n` +
+      `💰 **Tổng tiền:** ${fmt(totalAmount)} VNĐ\n` +
+      `- Tiền phòng: ${fmt(roomPrice)} VNĐ\n` +
+      `- Tiền điện: ${fmt(electricityTotal)} VNĐ\n` +
+      `- Tiền nước: ${fmt(waterTotal)} VNĐ\n` +
+      `- Dịch vụ: ${fmt(serviceTotal)} VNĐ\n\n` +
       `Vui lòng chọn phương thức thanh toán bên dưới:`;
 
     const payMarkup = {
       inline_keyboard: [[
-        { text: "🏦 Đã chuyển khoản (Báo chủ trọ)", callback_data: `tenant_paid_bank_${invoice.id}` },
-        { text: "💵 Thanh toán tiền mặt", callback_data: `tenant_paid_cash_${invoice.id}` }
+        { text: "🏦 Đã chuyển khoản (Báo chủ trọ)", callback_data: `tenant_paid_bank_${invoiceId}` },
+        { text: "💵 Thanh toán tiền mặt", callback_data: `tenant_paid_cash_${invoiceId}` }
       ]]
     };
 

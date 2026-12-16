@@ -98,13 +98,16 @@ exports.readMeterFromImage = async (fileOrBase64, mimeType = 'image/jpeg') => {
         throw createError(400, "Vui lòng upload ảnh đồng hồ");
     }
 
-    const isFileObj = typeof fileOrBase64 === 'object' && fileOrBase64 !== null;
+    const isRawBuffer = Buffer.isBuffer(fileOrBase64);
+    const isFileObj = !isRawBuffer && typeof fileOrBase64 === 'object' && fileOrBase64 !== null;
     const filePath = isFileObj ? fileOrBase64.path : null;
     const resolvedMime = (isFileObj ? (mimeType !== 'image/jpeg' ? mimeType : fileOrBase64.mimetype) : mimeType) || 'image/jpeg';
 
     try {
         let base64Image;
-        if (isFileObj) {
+        if (isRawBuffer) {
+            base64Image = fileOrBase64.toString("base64");
+        } else if (isFileObj) {
             if (fileOrBase64.buffer) {
                 base64Image = Buffer.from(fileOrBase64.buffer).toString("base64");
             } else {

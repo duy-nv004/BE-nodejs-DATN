@@ -41,6 +41,8 @@ const setupAssociations = () => {
     Room.hasMany(Invoice, { foreignKey: 'roomId', as: 'invoices' });
     Invoice.belongsTo(Room, { foreignKey: 'roomId', as: 'roomDetails' });
     Invoice.belongsTo(User, { foreignKey: 'tenantId', as: 'tenant' });
+    Contract.hasMany(Invoice, { foreignKey: 'contractId', as: 'invoices' });
+    Invoice.belongsTo(Contract, { foreignKey: 'contractId', as: 'contract' });
 
     // SupportRequest
     User.hasMany(SupportRequest, { foreignKey: 'tenantId', as: 'supportRequests' });

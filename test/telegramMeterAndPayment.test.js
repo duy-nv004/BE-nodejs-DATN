@@ -105,9 +105,11 @@ describe('Giai đoạn 2 & 3: Khách gửi ảnh OCR -> Lưu chỉ số -> Tự 
         }));
 
         let ocrCalled = false;
-        stub(aiService, 'readMeterFromImage', async () => {
+        stub(aiService, 'readMeterFromImage', async (input) => {
             ocrCalled = true;
-            return { value: 1250, confidence: 'high' };
+            // Phải truyền Buffer hợp lệ và nhận đúng shape thực tế { readingValue } của aiService
+            assert.equal(Buffer.isBuffer(input), true);
+            return { message: 'AI đã trích xuất chỉ số thành công', readingValue: 1250, raw: '1250' };
         });
 
         // Bước 2a: Bấm nút gửi ảnh điện
@@ -145,11 +147,28 @@ describe('Giai đoạn 2 & 3: Khách gửi ảnh OCR -> Lưu chỉ số -> Tự 
         let generatedArgs = null;
         stub(invoiceService, 'generateInvoice', async (arg1, landlordId) => {
             generatedArgs = { arg1, landlordId };
+            // Shape trả về thực tế của invoiceService.generateInvoice
             return {
-                invoice: { id: 42, month: 12, year: 2026, totalAmount: 3850000, roomPrice: 3000000, electricityTotal: 700000, waterTotal: 150000, serviceTotal: 0 },
-                qrCodeUrl: 'https://qr.sepay.vn/img?bank=VCB&acc=1020304050&amount=3850000'
+                message: 'Xuất hóa đơn tháng 12/2026 thành công',
+                invoice: {
+                    id: 42,
+                    roomNumber: '101',
+                    qrCode: 'https://qr.sepay.vn/img?bank=VCB&acc=1020304050&amount=3850000',
+                    total: 3850000
+                }
             };
         });
+        stub(Invoice, 'findByPk', async (id) => ({
+            id,
+            month: 12,
+            year: 2026,
+            totalAmount: 3850000,
+            roomPrice: 3000000,
+            electricityTotal: 700000,
+            waterTotal: 150000,
+            serviceTotal: 0,
+            qrCodeUrl: 'https://qr.sepay.vn/img?bank=VCB&acc=1020304050&amount=3850000'
+        }));
 
         await callWebhook({
             callback_query: { message: { chat: { id: 777 } }, data: 'tenant_meter_confirm_5_electricity_2026-12_1250' }
@@ -167,12 +186,23 @@ describe('Giai đoạn 2 & 3: Khách gửi ảnh OCR -> Lưu chỉ số -> Tự 
         const qrCall = calls.find(c => c.url.includes('/sendPhoto'));
         assert.ok(qrCall, 'Phải gửi ảnh QR hóa đơn cho khách thuê');
         assert.equal(qrCall.payload.photo, 'https://qr.sepay.vn/img?bank=VCB&acc=1020304050&amount=3850000');
+        assert.match(qrCall.payload.caption, /3\.850\.000 VNĐ/);
+        assert.match(qrCall.payload.caption, /Tiền phòng: 3\.000\.000 VNĐ/);
+        assert.match(qrCall.payload.caption, /Tiền điện: 700\.000 VNĐ/);
+        assert.match(qrCall.payload.caption, /Tiền nước: 150\.000 VNĐ/);
         const payButtons = qrCall.payload.reply_markup.inline_keyboard.flat().map(b => b.callback_data);
         assert.deepEqual(payButtons, ['tenant_paid_bank_42', 'tenant_paid_cash_42']);
     });
 });
 
 describe('Giai đoạn 4: Khách báo đóng tiền -> Chủ trọ kiểm tra & chuyển trạng thái trên Telegram', () => {
+    test('Associations: Invoice phải có quan hệ belongsTo(Contract, as: "contract") để include không lỗi EagerLoadingError', () => {
+        require('../src/models/associations')();
+        assert.ok(Invoice.associations?.contract, 'Invoice.associations.contract phải được định nghĩa');
+        assert.ok(Invoice.associations?.roomDetails, 'Invoice.associations.roomDetails phải được định nghĩa');
+        assert.ok(Contract.associations?.tenant, 'Contract.associations.tenant phải được định nghĩa');
+    });
+
     test('Khách chọn tiền mặt -> gửi thông báo cho chủ trọ -> chủ trọ xác nhận đã nhận tiền', async () => {
         const calls = [];
         stub(axios, 'post', async (url, payload) => {
