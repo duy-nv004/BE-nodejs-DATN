@@ -10,12 +10,95 @@ const SupportRequest = require("../models/SupportRequest");
 const PlanUpgradeRequest = require("../models/PlanUpgradeRequest");
 const SePayEvent = require("../models/SePayEvent");
 const LandlordTicket = require("../models/LandlordTicket");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
 const axios = require("axios");
 const supportService = require("../services/supportService");
 const invoiceService = require("../services/invoiceService");
 const meterService = require("../services/meterService");
 const aiService = require("../services/aiService");
+const storageService = require("../services/storageService");
 const { getRedisClient } = require("../config/redis");
+
+const SEVERITY_LABELS = {
+  low: '🟢 Thấp',
+  medium: '🟡 Trung bình',
+  high: '🔴 Cao'
+};
+
+const downloadTelegramPhotoBuffer = async (photoArray) => {
+  const largestPhoto = photoArray[photoArray.length - 1];
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const fileMeta = await axios.get(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(largestPhoto.file_id)}`);
+  const filePath = fileMeta?.data?.result?.file_path;
+  if (!filePath) throw new Error('Không lấy được file_path từ Telegram');
+  const fileResp = await axios.get(`https://api.telegram.org/file/bot${token}/${filePath}`, { responseType: 'arraybuffer' });
+  return Buffer.from(fileResp.data);
+};
+
+const saveTelegramSupportImage = async (buffer) => {
+  if (storageService.isCloudinaryEnabled()) {
+    const uploaded = await storageService.uploadBufferToCloudinary(buffer, 'support');
+    return uploaded.secureUrl;
+  }
+  const supportDir = path.resolve(__dirname, '../../uploads/support');
+  if (!fs.existsSync(supportDir)) fs.mkdirSync(supportDir, { recursive: true });
+  const filename = `${Date.now()}-${crypto.randomUUID()}.jpg`;
+  await fs.promises.writeFile(path.join(supportDir, filename), buffer);
+  return `uploads/support/${filename}`;
+};
+
+const submitTenantIssueReport = async ({ chatId, userId, roomId, description, severity = 'medium', images = [] }) => {
+  let newRequest;
+  let createResult;
+  try {
+    createResult = await supportService.createTenantRequest(userId, {
+      description,
+      roomId,
+      severity,
+      images
+    });
+    newRequest = createResult.supportRequest;
+  } catch (err) {
+    await sendTelegramMessage(chatId, `❌ ${err.statusCode ? err.message : 'Không thể gửi báo hỏng, vui lòng thử lại.'}`);
+    return;
+  }
+
+  await sendTelegramMessage(chatId, "✅ Đã gửi báo hỏng thành công đến chủ nhà!");
+
+  if (!createResult?.telegramNotified) {
+    const room = await Room.findByPk(roomId, {
+      include: {
+        model: Building,
+        as: 'building',
+        include: { model: User, as: 'landlord' }
+      }
+    });
+
+    if (room?.building?.landlord?.telegramChatId) {
+      const landlordChatId = room.building.landlord.telegramChatId;
+      const sevText = SEVERITY_LABELS[severity] || SEVERITY_LABELS.medium;
+      const imgLine = images.length > 0 ? `\n📷 Ảnh đính kèm: ${images.length} ảnh` : '';
+      const landlordMessage = `🚨 **KHÁCH THUÊ PHÒNG ${escMd(room.roomNumber)} BÁO HỎNG!**\n` +
+        `🏢 Tòa nhà: ${escMd(room.building.name)}\n` +
+        `⚠️ Mức độ: ${sevText}\n` +
+        `🔧 Nội dung sự cố: *"${escMd(description)}"*${imgLine}\n\n` +
+        `Hãy cập nhật tiến trình xử lý dưới đây:`;
+
+      const landlordActionMarkup = {
+        inline_keyboard: [
+          [
+            { text: "🛠️ Đang tiến hành sửa", callback_data: `landlord_status_repairing_${newRequest.id}` },
+            { text: "✅ Đã giải quyết xong", callback_data: `landlord_status_resolved_${newRequest.id}` }
+          ]
+        ]
+      };
+
+      await sendTelegramMessage(landlordChatId, landlordMessage, landlordActionMarkup);
+    }
+  }
+};
 
 const escMd = (text) =>
   typeof supportService.escapeTelegramMarkdown === "function"
@@ -537,6 +620,50 @@ exports.handleWebhook = async (req, res) => {
           );
         }
 
+        // --- KHÁCH CHỌN MỨC ĐỘ SỰ CỐ ---
+        else if (callbackData.startsWith("tenant_issue_severity_")) {
+          const severity = callbackData.slice("tenant_issue_severity_".length);
+          const session = await getSession(chatId.toString());
+          if (!session || session.step !== 'WAITING_FOR_ISSUE_SEVERITY' || !['low', 'medium', 'high'].includes(severity)) {
+            await sendTelegramMessage(chatId, "⚠️ Phiên báo sự cố đã hết hạn. Vui lòng bấm **Báo hỏng thiết bị** để bắt đầu lại.");
+            return res.status(200).send("OK");
+          }
+          await setSession(chatId.toString(), {
+            ...session,
+            severity,
+            images: [],
+            step: 'WAITING_FOR_ISSUE_PHOTO'
+          });
+          await sendTelegramMessage(
+            chatId,
+            `⚠️ Mức độ: **${SEVERITY_LABELS[severity]}**\n\n📸 Bạn có muốn gửi **ảnh chụp sự cố** không? (Tối đa 3 ảnh)\nHãy gửi ảnh trực tiếp tại đây hoặc bấm nút bên dưới để gửi báo cáo ngay:`,
+            {
+              inline_keyboard: [[
+                { text: "✅ Gửi báo cáo ngay", callback_data: "tenant_issue_submit" },
+                { text: "❌ Hủy bỏ", callback_data: "cancel_action" }
+              ]]
+            }
+          );
+        }
+
+        // --- KHÁCH HOÀN TẤT GỬI BÁO CÁO SỰ CỐ ---
+        else if (callbackData === "tenant_issue_submit") {
+          const session = await getSession(chatId.toString());
+          if (!session || session.step !== 'WAITING_FOR_ISSUE_PHOTO') {
+            await sendTelegramMessage(chatId, "⚠️ Phiên báo sự cố đã hết hạn. Vui lòng bấm **Báo hỏng thiết bị** để bắt đầu lại.");
+            return res.status(200).send("OK");
+          }
+          await deleteSession(chatId.toString());
+          await submitTenantIssueReport({
+            chatId,
+            userId: session.userId,
+            roomId: session.roomId,
+            description: session.description,
+            severity: session.severity || 'medium',
+            images: Array.isArray(session.images) ? session.images : []
+          });
+        }
+
         // --- KHÁCH BÁO ĐÃ CHUYỂN KHOẢN / CHỌN TIỀN MẶT ---
         else if (callbackData.startsWith("tenant_paid_bank_") || callbackData.startsWith("tenant_paid_cash_")) {
           const isBank = callbackData.startsWith("tenant_paid_bank_");
@@ -850,12 +977,12 @@ exports.handleWebhook = async (req, res) => {
       return res.status(200).send("OK");
     }
 
-    // 2. XỬ LÝ ẢNH ĐỒNG HỒ ĐIỆN NƯỚC DO NGƯỜI THUÊ GỬI LÊN (PHOTO)
+    // 2. XỬ LÝ ẢNH DO NGƯỜI THUÊ GỬI LÊN (PHOTO: ĐỒNG HỒ ĐIỆN/NƯỚC HOẶC SỰ CỐ)
     if (message && Array.isArray(message.photo) && message.photo.length > 0) {
       const chatId = message.chat.id;
       const session = await getSession(chatId.toString());
-      if (!session || session.step !== 'WAITING_METER_PHOTO') {
-        await sendTelegramMessage(chatId, "ℹ️ Vui lòng bấm nút **Gửi ảnh đồng hồ điện/nước** trước khi gửi ảnh.");
+      if (!session || !['WAITING_METER_PHOTO', 'WAITING_FOR_ISSUE_PHOTO'].includes(session.step)) {
+        await sendTelegramMessage(chatId, "ℹ️ Vui lòng bấm nút **Gửi ảnh đồng hồ điện/nước** hoặc **Báo hỏng thiết bị** trước khi gửi ảnh.");
         return res.status(200).send("OK");
       }
 
@@ -868,15 +995,52 @@ exports.handleWebhook = async (req, res) => {
         return res.status(200).send("OK");
       }
 
-      try {
-        const largestPhoto = message.photo[message.photo.length - 1];
-        const token = process.env.TELEGRAM_BOT_TOKEN;
-        const fileMeta = await axios.get(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(largestPhoto.file_id)}`);
-        const filePath = fileMeta?.data?.result?.file_path;
-        if (!filePath) throw new Error('Không lấy được file_path từ Telegram');
+      if (session.step === 'WAITING_FOR_ISSUE_PHOTO') {
+        try {
+          const buffer = await downloadTelegramPhotoBuffer(message.photo);
+          const imagePath = await saveTelegramSupportImage(buffer);
+          const images = [...(Array.isArray(session.images) ? session.images : []), imagePath].slice(0, 3);
+          if (images.length >= 3) {
+            await deleteSession(chatId.toString());
+            await submitTenantIssueReport({
+              chatId,
+              userId: session.userId,
+              roomId: session.roomId,
+              description: session.description,
+              severity: session.severity || 'medium',
+              images
+            });
+          } else {
+            await setSession(chatId.toString(), { ...session, images });
+            await sendTelegramMessage(
+              chatId,
+              `✅ Đã đính kèm **${images.length}/3 ảnh**. Bạn có thể gửi thêm ảnh hoặc bấm nút bên dưới để gửi báo cáo:`,
+              {
+                inline_keyboard: [[
+                  { text: `✅ Gửi báo cáo (${images.length} ảnh)`, callback_data: "tenant_issue_submit" },
+                  { text: "❌ Hủy bỏ", callback_data: "cancel_action" }
+                ]]
+              }
+            );
+          }
+        } catch (err) {
+          console.error('[telegramController] Lỗi lưu ảnh sự cố Telegram:', err.message);
+          await sendTelegramMessage(
+            chatId,
+            "❌ Không thể tải ảnh sự cố lúc này. Bạn có thể gửi lại ảnh hoặc bấm **Gửi báo cáo ngay**:",
+            {
+              inline_keyboard: [[
+                { text: "✅ Gửi báo cáo ngay", callback_data: "tenant_issue_submit" },
+                { text: "❌ Hủy bỏ", callback_data: "cancel_action" }
+              ]]
+            }
+          );
+        }
+        return res.status(200).send("OK");
+      }
 
-        const fileResp = await axios.get(`https://api.telegram.org/file/bot${token}/${filePath}`, { responseType: 'arraybuffer' });
-        const buffer = Buffer.from(fileResp.data);
+      try {
+        const buffer = await downloadTelegramPhotoBuffer(message.photo);
         const ocr = await aiService.readMeterFromImage(buffer, 'image/jpeg');
         const detectedValue = ocr?.readingValue ?? ocr?.value;
 
@@ -1052,7 +1216,6 @@ exports.handleWebhook = async (req, res) => {
             await sendTelegramMessage(chatId, "⚠️ Vui lòng nhập một số nguyên hợp lệ (VD: 1250).");
             return res.status(200).send("OK");
           }
-          await deleteSession(chatId.toString());
           const user = await User.findOne({
             where: { telegramChatId: chatId.toString() },
             include: { model: Role, as: 'roleData' }
@@ -1066,61 +1229,32 @@ exports.handleWebhook = async (req, res) => {
               period: session.period,
               value: parsedVal
             });
+          } else {
+            await deleteSession(chatId.toString());
           }
           return res.status(200).send("OK");
         }
         if (session.step === 'WAITING_FOR_ISSUE_DESC') {
-          // Xóa session
-          await deleteSession(chatId.toString());
-
-          // Tạo yêu cầu qua service: kiểm tra hợp đồng còn hiệu lực và tạo thông báo web + Telegram cho chủ nhà
-          let newRequest;
-          let createResult;
-          try {
-            createResult = await supportService.createTenantRequest(session.userId, {
-              description: text,
-              roomId: session.roomId
-            });
-            newRequest = createResult.supportRequest;
-          } catch (err) {
-            await sendTelegramMessage(chatId, `❌ ${err.statusCode ? err.message : 'Không thể gửi báo hỏng, vui lòng thử lại.'}`);
-            return res.status(200).send("OK");
-          }
-
-          await sendTelegramMessage(chatId, "✅ Đã gửi báo hỏng thành công đến chủ nhà!");
-
-          // Nếu supportService chưa gửi Telegram (VD khi unit test stub createTenantRequest), gửi fallback có escape Markdown
-          if (!createResult?.telegramNotified) {
-            const room = await Room.findByPk(session.roomId, {
-              include: {
-                model: Building,
-                as: 'building',
-                include: {
-                  model: User,
-                  as: 'landlord'
-                }
-              }
-            });
-
-            if (room && room.building && room.building.landlord && room.building.landlord.telegramChatId) {
-              const landlordChatId = room.building.landlord.telegramChatId;
-              const landlordMessage = `🚨 **KHÁCH THUÊ PHÒNG ${escMd(room.roomNumber)} BÁO HỎNG!**\n` +
-                `🏢 Tòa nhà: ${escMd(room.building.name)}\n` +
-                `🔧 Nội dung sự cố: *"${escMd(text)}"*\n\n` +
-                `Hãy cập nhật tiến trình xử lý dưới đây:`;
-              
-              const landlordActionMarkup = {
-                inline_keyboard: [
-                  [
-                    { text: "🛠️ Đang tiến hành sửa", callback_data: `landlord_status_repairing_${newRequest.id}` },
-                    { text: "✅ Đã giải quyết xong", callback_data: `landlord_status_resolved_${newRequest.id}` }
-                  ]
-                ]
-              };
-
-              await sendTelegramMessage(landlordChatId, landlordMessage, landlordActionMarkup);
+          await setSession(chatId.toString(), {
+            ...session,
+            description: text,
+            step: 'WAITING_FOR_ISSUE_SEVERITY'
+          });
+          await sendTelegramMessage(
+            chatId,
+            `🔧 Nội dung: *"${escMd(text)}"*\n\nVui lòng chọn **mức độ sự cố**:`,
+            {
+              inline_keyboard: [
+                [
+                  { text: "🟢 Thấp", callback_data: "tenant_issue_severity_low" },
+                  { text: "🟡 Trung bình", callback_data: "tenant_issue_severity_medium" },
+                  { text: "🔴 Cao", callback_data: "tenant_issue_severity_high" }
+                ],
+                [{ text: "❌ Hủy bỏ", callback_data: "cancel_action" }]
+              ]
             }
-          }
+          );
+          return res.status(200).send("OK");
         }
         return res.status(200).send("OK");
       }
@@ -1163,9 +1297,15 @@ const saveTenantMeterReadingAndAutoInvoice = async ({ chatId, user, roomId, mete
   try {
     await meterService.updateRoomReadings(landlordId, payload);
   } catch (err) {
-    await sendTelegramMessage(chatId, `❌ ${err.statusCode ? err.message : 'Không thể lưu chỉ số đồng hồ.'}`);
+    await sendTelegramMessage(
+      chatId,
+      `❌ ${err.statusCode ? err.message : 'Không thể lưu chỉ số đồng hồ.'}\nVui lòng nhập lại chỉ số hợp lệ hoặc bấm Hủy bỏ:`,
+      { inline_keyboard: [[{ text: "❌ Hủy bỏ", callback_data: "cancel_action" }]] }
+    );
     return;
   }
+
+  await deleteSession(chatId.toString());
 
   const label = meterType === 'electricity' ? 'điện' : 'nước';
   const unit = meterType === 'electricity' ? 'kWh' : 'm³';

@@ -237,6 +237,46 @@ describe('Giai đoạn 2 & 3: Khách gửi ảnh OCR -> Lưu chỉ số -> Tự 
             'tenant_meter_manual_5_water_2026-12'
         ]);
     });
+
+    test('Nhập tay số nhỏ hơn kỳ trước báo lỗi nhưng vẫn giữ phiên để nhập lại ngay tin nhắn sau', async () => {
+        const calls = [];
+        stub(axios, 'post', async (url, payload) => {
+            calls.push({ url, payload });
+            return { data: { ok: true } };
+        });
+        stub(User, 'findOne', async () => ({ id: 7, name: 'Khách A', roleData: { name: 'tenant' } }));
+        stub(Contract, 'findOne', async () => ({
+            id: 10,
+            roomId: 5,
+            tenantId: 7,
+            status: 'active',
+            room: { id: 5, roomNumber: '101', building: { id: 1, name: 'Nhà Trọ A', landlordId: 2 } }
+        }));
+        let savedValue = null;
+        stub(meterService, 'updateRoomReadings', async (_landlordId, payload) => {
+            if (payload.electricityValue < 1000) {
+                const err = new Error('Chỉ số điện mới (100) nhỏ hơn chỉ số kỳ trước (1000)');
+                err.statusCode = 400;
+                throw err;
+            }
+            savedValue = payload.electricityValue;
+            return { updated: true };
+        });
+        stub(MeterReading, 'findAll', async () => [{ type: 'electricity', readingValue: 1250 }]);
+
+        // 1. Chọn nhập tay
+        await callWebhook({
+            callback_query: { message: { chat: { id: 777 } }, data: 'tenant_meter_manual_5_electricity_2026-12' }
+        });
+        // 2. Nhập số nhỏ hơn -> báo lỗi
+        await callWebhook({ message: { chat: { id: 777 }, text: '100' } });
+        assert.match(calls.at(-1).payload.text, /nhỏ hơn chỉ số kỳ trước/);
+
+        // 3. Nhập lại số hợp lệ ngay ở tin nhắn tiếp theo -> lưu thành công không cần bấm nút lại
+        await callWebhook({ message: { chat: { id: 777 }, text: '1250' } });
+        assert.equal(savedValue, 1250);
+        assert.match(calls.find(c => /Đã cập nhật chỉ số điện/.test(c.payload.text))?.payload?.text || '', /1250 kWh/);
+    });
 });
 
 describe('Giai đoạn 4: Khách báo đóng tiền -> Chủ trọ kiểm tra & chuyển trạng thái trên Telegram', () => {

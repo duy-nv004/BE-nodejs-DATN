@@ -212,6 +212,10 @@ describe('UJ-4: Telegram Session lưu trên Redis', () => {
         assert.equal(JSON.parse(rawSession).step, 'WAITING_FOR_ISSUE_DESC');
 
         await call({ message: { chat: { id: 901 }, text: 'Hỏng khóa cửa' } });
+        assert.equal(JSON.parse(await client.get('tg:session:901')).step, 'WAITING_FOR_ISSUE_SEVERITY');
+        await call({ callback_query: { message: { chat: { id: 901 } }, data: 'tenant_issue_severity_medium' } });
+        assert.equal(JSON.parse(await client.get('tg:session:901')).step, 'WAITING_FOR_ISSUE_PHOTO');
+        await call({ callback_query: { message: { chat: { id: 901 } }, data: 'tenant_issue_submit' } });
         assert.equal(await client.get('tg:session:901'), null, 'Session phải bị xóa sau khi hoàn tất báo hỏng');
     });
 });

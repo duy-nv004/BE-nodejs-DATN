@@ -120,10 +120,15 @@ exports.createTenantRequest = async (tenantId, { description, severity, roomId, 
                         const escapedRoom = escapeTelegramMarkdown(room.roomNumber);
                         const escapedBuilding = escapeTelegramMarkdown(room.building.name);
                         const escapedDesc = escapeTelegramMarkdown(description);
+                        const sevLabels = { low: '🟢 Thấp', medium: '🟡 Trung bình', high: '🔴 Cao' };
+                        const sevText = sevLabels[severity || 'medium'] || '🟡 Trung bình';
+                        const imgList = Array.isArray(images) ? images : [];
+                        const imgLine = imgList.length > 0 ? `\n📷 Ảnh đính kèm: ${imgList.length} ảnh (xem trên web)` : '';
                         const landlordMessage =
                             `🚨 **KHÁCH THUÊ PHÒNG ${escapedRoom} BÁO HỎNG!**\n` +
                             `🏢 Tòa nhà: ${escapedBuilding}\n` +
-                            `🔧 Nội dung sự cố: *"${escapedDesc}"*\n\n` +
+                            `⚠️ Mức độ: ${sevText}\n` +
+                            `🔧 Nội dung sự cố: *"${escapedDesc}"*${imgLine}\n\n` +
                             `Hãy cập nhật tiến trình xử lý dưới đây:`;
 
                         const landlordActionMarkup = {

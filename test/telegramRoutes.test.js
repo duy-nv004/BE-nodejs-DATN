@@ -84,18 +84,46 @@ describe('báo hỏng qua Telegram đi qua supportService (F1)', () => {
         return sent;
     };
 
-    test('tạo yêu cầu bằng createTenantRequest với phòng đã chọn', async () => {
+    test('tạo yêu cầu bằng createTenantRequest kèm mức độ và ảnh sự cố', async () => {
         const sent = tenantSetup();
         let directCreate = false;
         stub(SupportRequest, 'create', async () => { directCreate = true; return { id: 1 }; });
         let args;
         stub(supportService, 'createTenantRequest', async (...a) => { args = a; return { supportRequest: { id: 42 } }; });
+        stub(axios, 'get', async (url) => {
+            if (url.includes('/getFile')) return { data: { ok: true, result: { file_path: 'photos/issue.jpg' } } };
+            return { data: Buffer.from('fake-issue-jpeg') };
+        });
 
+        // 1. Bấm Báo hỏng -> nhập mô tả -> hỏi mức độ
         await call({ callback_query: { message: { chat: { id: 900 } }, data: 'tenant_report_issue' } });
         await call({ message: { chat: { id: 900 }, text: 'Bóng đèn cháy' } });
+        const sevButtons = sent.at(-1).reply_markup?.inline_keyboard?.flat()?.map(b => b.callback_data) || [];
+        assert.deepEqual(sevButtons, [
+            'tenant_issue_severity_low',
+            'tenant_issue_severity_medium',
+            'tenant_issue_severity_high',
+            'cancel_action'
+        ]);
+
+        // 2. Chọn mức độ Cao -> hỏi gửi ảnh (hoặc gửi ngay)
+        await call({ callback_query: { message: { chat: { id: 900 } }, data: 'tenant_issue_severity_high' } });
+        const photoPromptBtns = sent.at(-1).reply_markup?.inline_keyboard?.flat()?.map(b => b.callback_data) || [];
+        assert.ok(photoPromptBtns.includes('tenant_issue_submit'));
+
+        // 3. Gửi 1 ảnh sự cố rồi bấm Gửi báo cáo
+        await call({ message: { chat: { id: 900 }, photo: [{ file_id: 'issue_photo_1' }] } });
+        assert.match(sent.at(-1).text, /1\/3 ảnh/);
+
+        await call({ callback_query: { message: { chat: { id: 900 } }, data: 'tenant_issue_submit' } });
 
         assert.equal(directCreate, false);
-        assert.deepEqual(args, [7, { description: 'Bóng đèn cháy', roomId: 5 }]);
+        assert.equal(args[0], 7);
+        assert.equal(args[1].description, 'Bóng đèn cháy');
+        assert.equal(args[1].roomId, 5);
+        assert.equal(args[1].severity, 'high');
+        assert.equal(Array.isArray(args[1].images), true);
+        assert.equal(args[1].images.length, 1);
         assert.match(sent.at(-1).text, /Đã gửi báo hỏng thành công/);
     });
 
@@ -109,6 +137,8 @@ describe('báo hỏng qua Telegram đi qua supportService (F1)', () => {
 
         await call({ callback_query: { message: { chat: { id: 901 } }, data: 'tenant_report_issue' } });
         await call({ message: { chat: { id: 901 }, text: 'Hỏng vòi' } });
+        await call({ callback_query: { message: { chat: { id: 901 } }, data: 'tenant_issue_severity_medium' } });
+        await call({ callback_query: { message: { chat: { id: 901 } }, data: 'tenant_issue_submit' } });
 
         assert.match(sent.at(-1).text, /hợp đồng kích hoạt/);
         assert.ok(!sent.some(m => /báo hỏng thành công/.test(m.text)));
