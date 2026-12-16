@@ -193,6 +193,50 @@ describe('Giai đoạn 2 & 3: Khách gửi ảnh OCR -> Lưu chỉ số -> Tự 
         const payButtons = qrCall.payload.reply_markup.inline_keyboard.flat().map(b => b.callback_data);
         assert.deepEqual(payButtons, ['tenant_paid_bank_42', 'tenant_paid_cash_42']);
     });
+
+    test('Gửi xong điện (thiếu nước) tự động chuyển phiên sang chờ ảnh nước mà không cần bấm nút lại', async () => {
+        const calls = [];
+        stub(axios, 'post', async (url, payload) => {
+            calls.push({ url, payload });
+            return { data: { ok: true } };
+        });
+        stub(axios, 'get', async (url) => {
+            if (url.includes('/getFile')) {
+                return { data: { ok: true, result: { file_path: 'photos/water.jpg' } } };
+            }
+            return { data: Buffer.from('fake-water-jpeg') };
+        });
+        stub(User, 'findOne', async () => ({ id: 7, name: 'Khách A', roleData: { name: 'tenant' } }));
+        stub(Contract, 'findOne', async () => ({
+            id: 10,
+            roomId: 5,
+            tenantId: 7,
+            status: 'active',
+            room: { id: 5, roomNumber: '101', building: { id: 1, name: 'Nhà Trọ A', landlordId: 2 } }
+        }));
+        stub(meterService, 'updateRoomReadings', async () => ({ updated: true }));
+        stub(MeterReading, 'findAll', async () => [{ type: 'electricity', readingValue: 1250 }]);
+        stub(aiService, 'readMeterFromImage', async () => ({ readingValue: 45, raw: '45' }));
+
+        // 1. Xác nhận lưu điện -> thiếu nước -> tự động mở session WAITING_METER_PHOTO cho nước
+        await callWebhook({
+            callback_query: { message: { chat: { id: 777 } }, data: 'tenant_meter_confirm_5_electricity_2026-12_1250' }
+        });
+        assert.match(calls.at(-1).payload.text, /thiếu chỉ số \*\*nước\*\*/i);
+
+        // 2. Khách gửi thẳng ảnh đồng hồ nước mà không bấm nút lại
+        await callWebhook({
+            message: {
+                chat: { id: 777 },
+                photo: [{ file_id: 'water_file_id' }]
+            }
+        });
+        const ocrBtns = calls.at(-1).payload.reply_markup?.inline_keyboard?.flat()?.map(b => b.callback_data) || [];
+        assert.deepEqual(ocrBtns, [
+            'tenant_meter_confirm_5_water_2026-12_45',
+            'tenant_meter_manual_5_water_2026-12'
+        ]);
+    });
 });
 
 describe('Giai đoạn 4: Khách báo đóng tiền -> Chủ trọ kiểm tra & chuyển trạng thái trên Telegram', () => {

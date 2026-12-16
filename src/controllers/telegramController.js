@@ -1177,8 +1177,26 @@ const saveTenantMeterReadingAndAutoInvoice = async ({ chatId, user, roomId, mete
   const hasWater = readings.some(r => r.type === 'water');
 
   if (!hasElec || !hasWater) {
+    const missingType = !hasElec ? 'electricity' : 'water';
     const missingLabel = !hasElec ? 'điện' : 'nước';
-    await sendTelegramMessage(chatId, `📌 Phòng **${escMd(contract.room.roomNumber)}** vẫn còn thiếu chỉ số **${missingLabel}** kỳ **${period}**. Vui lòng gửi tiếp ảnh đồng hồ ${missingLabel} để hệ thống tự xuất hóa đơn.`);
+    await setSession(chatId.toString(), {
+      userId: user.id,
+      roomId,
+      meterType: missingType,
+      period,
+      step: 'WAITING_METER_PHOTO'
+    });
+    await sendTelegramMessage(
+      chatId,
+      `📌 Phòng **${escMd(contract.room.roomNumber)}** vẫn còn thiếu chỉ số **${missingLabel}** kỳ **${period}**.\n` +
+      `📸 Vui lòng gửi tiếp **ảnh đồng hồ ${missingLabel}** rõ số (hoặc chọn nhập bằng tay bên dưới):`,
+      {
+        inline_keyboard: [[
+          { text: "✏️ Nhập bằng tay", callback_data: `tenant_meter_manual_${roomId}_${missingType}_${period}` },
+          { text: "❌ Hủy bỏ", callback_data: "cancel_action" }
+        ]]
+      }
+    );
     return;
   }
 
