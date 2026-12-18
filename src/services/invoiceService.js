@@ -283,12 +283,11 @@ exports.generateInvoice = async (arg1, reqLandlordId = null, options = {}) => {
 
     let invoice;
     let qrCodeUrl;
-    let activeTx = extTx;
     try {
         if (extTx) {
             ({ invoice, qrCodeUrl } = await createInvoiceWithQr(extTx));
         } else {
-            ({ invoice, qrCodeUrl, activeTx } = await sequelize.transaction(async (t) => createInvoiceWithQr(t)));
+            ({ invoice, qrCodeUrl } = await sequelize.transaction(async (t) => createInvoiceWithQr(t)));
         }
     } catch (err) {
         if (err.name === 'SequelizeUniqueConstraintError') {
@@ -326,8 +325,8 @@ exports.generateInvoice = async (arg1, reqLandlordId = null, options = {}) => {
         }
     };
 
-    if (activeTx && typeof activeTx.afterCommit === 'function') {
-        activeTx.afterCommit(() => {
+    if (extTx && typeof extTx.afterCommit === 'function') {
+        extTx.afterCommit(() => {
             sendTelegramNotification();
         });
     } else {

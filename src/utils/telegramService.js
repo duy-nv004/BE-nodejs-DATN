@@ -12,11 +12,12 @@ exports.sendInvoiceToTelegram = async (chatId, data) => {
 
     // Định dạng số tiền sang dạng VNĐ (ví dụ: 4,700,000)
     const formatMoney = (amount) => Number(amount).toLocaleString('vi-VN');
+    const safeRoom = String(data.roomNumber ?? '').replace(/([_*`\[])/g, '\\$1');
 
     const message = `
 🔔 **THÔNG BÁO HÓA ĐƠN THÁNG ${data.month}/${data.year}**
 ----------------------------------
-🏠 **Phòng: ${data.roomNumber}**
+🏠 **Phòng: ${safeRoom}**
 💰 **Tổng tiền: ${formatMoney(data.totalAmount)} VNĐ**
 
 📍 *Chi tiết:*
