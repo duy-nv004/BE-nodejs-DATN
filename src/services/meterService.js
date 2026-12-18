@@ -26,16 +26,12 @@ const METER_LABELS = { electricity: 'điện', water: 'nước' };
 /**
  * T2.4: Kiểm tra giá trị chỉ số so với kỳ trước, có hỗ trợ thay đồng hồ (meterReset).
  */
-const validateReadingValue = (val, label, prevVal, { meterReset = false, resetReason = '' } = {}) => {
+const validateReadingValue = (val, label, prevVal, { meterReset = false } = {}) => {
     const num = val === null || val === '' || val === undefined ? NaN : Number(val);
     if (!Number.isInteger(num) || num < 0) {
         throw createError(400, `Chỉ số ${label} phải là số nguyên không âm`);
     }
     if (meterReset) {
-        const reason = typeof resetReason === 'string' ? resetReason.trim() : '';
-        if (reason.length < 5) {
-            throw createError(400, 'Vui lòng nhập lý do thay/reset đồng hồ (tối thiểu 5 ký tự).');
-        }
         return num;
     }
     if (prevVal !== undefined && prevVal !== null && num < prevVal) {
@@ -167,7 +163,7 @@ exports.updateRoomReadings = async function (arg1, arg2, arg3, arg4, arg5, arg6)
             type: 'electricity',
             value: val,
             meterReset: isElecReset,
-            resetReason: isElecReset ? String(opts.resetReason || '').trim() : null,
+            resetReason: isElecReset ? (String(opts.resetReason || '').trim() || null) : null,
         });
     }
     if (hasWater) {
@@ -181,7 +177,7 @@ exports.updateRoomReadings = async function (arg1, arg2, arg3, arg4, arg5, arg6)
             type: 'water',
             value: val,
             meterReset: isWaterReset,
-            resetReason: isWaterReset ? String(opts.resetReason || '').trim() : null,
+            resetReason: isWaterReset ? (String(opts.resetReason || '').trim() || null) : null,
         });
     }
 

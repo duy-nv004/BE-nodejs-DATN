@@ -163,13 +163,11 @@ describe('T2.4 & T2.6 & T3.8 (Nhóm B - meterService)', () => {
         );
     });
 
-    test('T2.4: validateReadingValue khi meterReset=true bắt buộc resetReason >= 5 ký tự và cho phép số mới < số cũ', () => {
-        assert.throws(
-            () => service.validateReadingValue(10, 'điện', 100, { meterReset: true, resetReason: 'abc' }),
-            (e) => e.statusCode === 400 && /tối thiểu 5 ký tự/.test(e.message)
-        );
-        const val = service.validateReadingValue(10, 'điện', 100, { meterReset: true, resetReason: 'Thay đồng hồ mới' });
-        assert.equal(val, 10);
+    test('T2.4: validateReadingValue khi meterReset=true cho phép số mới < số cũ mà không bắt buộc resetReason', () => {
+        const valNoReason = service.validateReadingValue(10, 'điện', 100, { meterReset: true });
+        assert.equal(valNoReason, 10);
+        const valWithReason = service.validateReadingValue(10, 'điện', 100, { meterReset: true, resetReason: 'Thay đồng hồ mới' });
+        assert.equal(valWithReason, 10);
     });
 
     test('T2.4: updateRoomReadings hỗ trợ electricityReset/waterReset và lưu meterReset + resetReason', async () => {
