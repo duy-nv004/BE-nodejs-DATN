@@ -386,42 +386,52 @@ exports.handleWebhook = async (req, res) => {
           const { Op } = require('sequelize');
           const allInvoices = await Invoice.findAll({
             where: { contractId: { [Op.in]: contracts.map(c => c.id) } },
-            order: [['year', 'DESC'], ['month', 'DESC']]
+            order: [['year', 'ASC'], ['month', 'ASC']]
           });
-          const latestInvoiceByContract = new Map();
+          const invoicesByContract = new Map();
           for (const inv of allInvoices || []) {
-            if (!latestInvoiceByContract.has(inv.contractId)) {
-              latestInvoiceByContract.set(inv.contractId, inv);
+            if (!invoicesByContract.has(inv.contractId)) {
+              invoicesByContract.set(inv.contractId, []);
             }
+            invoicesByContract.get(inv.contractId).push(inv);
           }
 
           for (const contract of contracts) {
             const roomLabel = contracts.length > 1 ? ` - PHÒNG ${escMd(contract.room?.roomNumber)}` : '';
-            const latestInvoice = latestInvoiceByContract.get(contract.id) || null;
+            const contractInvoices = invoicesByContract.get(contract.id) || [];
 
-            if (!latestInvoice) {
+            if (contractInvoices.length === 0) {
               await sendTelegramMessage(chatId, `📅 Phòng ${escMd(contract.room?.roomNumber || '')} chưa được tạo hóa đơn nào.`);
               continue;
             }
 
-            const msg = `🔔 **HÓA ĐƠN THÁNG ${latestInvoice.month}/${latestInvoice.year}${roomLabel}**\n` +
-              `----------------------------------\n` +
-              `💰 **Tổng tiền:** ${formatMoney(latestInvoice.totalAmount)} VNĐ\n` +
-              `📌 **Trạng thái:** ${latestInvoice.isPaid ? '🟢 Đã thanh toán' : '🔴 Chưa thanh toán'}\n\n` +
-              `📍 **Chi tiết:**\n` +
-              `- Tiền phòng: ${formatMoney(latestInvoice.roomPrice)} VNĐ\n` +
-              `- Tiền điện: ${formatMoney(latestInvoice.electricityTotal)} VNĐ\n` +
-              `- Tiền nước: ${formatMoney(latestInvoice.waterTotal)} VNĐ\n` +
-              `- Tiền dịch vụ: ${formatMoney(latestInvoice.serviceTotal)} VNĐ`;
+            // Nếu có hóa đơn chưa thanh toán, hiển thị TẤT CẢ các hóa đơn chưa thanh toán;
+            // nếu đã thanh toán hết thì hiển thị hóa đơn mới nhất.
+            const unpaidInvoices = contractInvoices.filter(inv => !inv.isPaid);
+            const toShow = unpaidInvoices.length > 0
+              ? unpaidInvoices
+              : [contractInvoices[contractInvoices.length - 1]];
 
-            if (latestInvoice.isPaid) {
-              await sendTelegramMessage(chatId, msg);
-            } else {
-              const qrCodeUrl = latestInvoice.qrCodeUrl;
-              if (qrCodeUrl) {
-                await sendTelegramPhoto(chatId, qrCodeUrl, msg + `\n\n📸 *Quét mã QR để thanh toán nhanh:*`);
+            for (const inv of toShow) {
+              const msg = `🔔 **HÓA ĐƠN THÁNG ${inv.month}/${inv.year}${roomLabel}**\n` +
+                `----------------------------------\n` +
+                `💰 **Tổng tiền:** ${formatMoney(inv.totalAmount)} VNĐ\n` +
+                `📌 **Trạng thái:** ${inv.isPaid ? '🟢 Đã thanh toán' : '🔴 Chưa thanh toán'}\n\n` +
+                `📍 **Chi tiết:**\n` +
+                `- Tiền phòng: ${formatMoney(inv.roomPrice)} VNĐ\n` +
+                `- Tiền điện: ${formatMoney(inv.electricityTotal)} VNĐ\n` +
+                `- Tiền nước: ${formatMoney(inv.waterTotal)} VNĐ\n` +
+                `- Tiền dịch vụ: ${formatMoney(inv.serviceTotal)} VNĐ`;
+
+              if (inv.isPaid) {
+                await sendTelegramMessage(chatId, msg);
               } else {
-                await sendTelegramMessage(chatId, msg + `\n\n*(Chưa có mã QR thanh toán)*`);
+                const qrCodeUrl = inv.qrCodeUrl;
+                if (qrCodeUrl) {
+                  await sendTelegramPhoto(chatId, qrCodeUrl, msg + `\n\n📸 *Quét mã QR để thanh toán nhanh:*`);
+                } else {
+                  await sendTelegramMessage(chatId, msg + `\n\n*(Chưa có mã QR thanh toán)*`);
+                }
               }
             }
           }

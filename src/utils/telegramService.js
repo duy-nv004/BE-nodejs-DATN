@@ -28,14 +28,22 @@ exports.sendInvoiceToTelegram = async (chatId, data) => {
 📸 *Quét mã QR bên dưới để thanh toán:*
     `;
 
-    await axios.post(url, {
-      chat_id: chatId,
-      photo: data.qrCodeUrl,
-      caption: message,
-      parse_mode: "Markdown",
-    });
-
-    console.log(`✅ Đã gửi Telegram tới ChatID: ${chatId}`);
+    try {
+      await axios.post(url, {
+        chat_id: chatId,
+        photo: data.qrCodeUrl,
+        caption: message,
+        parse_mode: "Markdown",
+      });
+      console.log(`✅ Đã gửi Telegram (kèm QR) tới ChatID: ${chatId}`);
+    } catch (photoErr) {
+      const desc = photoErr.response?.data?.description || photoErr.message;
+      console.error("⚠️ Lỗi gửi ảnh QR Telegram, fallback sang tin nhắn text:", desc);
+      await exports.sendTextToTelegram(
+        chatId,
+        `${message.replace('📸 *Quét mã QR bên dưới để thanh toán:*', `🔗 [Mở mã QR thanh toán](${data.qrCodeUrl})`)}`
+      );
+    }
   } catch (error) {
     // In chi tiết lỗi từ Telegram nếu có (ví dụ: sai chat_id)
     if (error.response) {
