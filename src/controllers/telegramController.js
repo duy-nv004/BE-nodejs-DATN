@@ -89,8 +89,8 @@ const submitTenantIssueReport = async ({ chatId, userId, roomId, description, se
       const landlordActionMarkup = {
         inline_keyboard: [
           [
-            { text: "🛠️ Đang tiến hành sửa", callback_data: `landlord_status_repairing_${newRequest.id}` },
-            { text: "✅ Đã giải quyết xong", callback_data: `landlord_status_resolved_${newRequest.id}` }
+            { text: "🛠️ Đang sửa", callback_data: `landlord_status_repairing_${newRequest.id}` },
+            { text: "✅ Đã xong", callback_data: `landlord_status_resolved_${newRequest.id}` }
           ]
         ]
       };
@@ -186,6 +186,39 @@ const sendTelegramPhoto = async (chatId, photoUrl, caption, replyMarkup = null) 
   }
 };
 
+// Ẩn/cập nhật inline keyboard sau khi người dùng đã bấm nút để tránh bấm nhầm lặp lại
+const editTelegramReplyMarkup = async (chatId, messageId, replyMarkup = { inline_keyboard: [] }) => {
+  if (!chatId || !messageId) return;
+  try {
+    await axios.post(
+      `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/editMessageReplyMarkup`,
+      {
+        chat_id: chatId,
+        message_id: messageId,
+        reply_markup: replyMarkup,
+      }
+    );
+  } catch (err) {
+    console.warn("Lỗi cập nhật nút Telegram:", err.response?.data?.description || err.message);
+  }
+};
+
+const MENU_CALLBACKS = new Set([
+  "landlord_revenue",
+  "landlord_rooms",
+  "landlord_pending_issues",
+  "landlord_notify_meter",
+  "tenant_invoice",
+  "tenant_contract",
+  "tenant_report_issue",
+  "tenant_landlord",
+  "admin_stats",
+  "admin_upgrades",
+  "admin_sepay",
+  "admin_tickets",
+  "show_help",
+]);
+
 // Danh sách lệnh Telegram hiển thị ở nút Menu theo từng vai trò
 const ROLE_COMMANDS = {
   landlord: [
@@ -273,12 +306,12 @@ const getMenuMarkup = (roleName) => {
     return {
       inline_keyboard: [
         [
-          { text: "📊 Doanh thu tháng này", callback_data: "landlord_revenue" },
-          { text: "🏢 Thống kê phòng trống", callback_data: "landlord_rooms" }
+          { text: "📊 Doanh thu", callback_data: "landlord_revenue" },
+          { text: "🏢 Phòng trống", callback_data: "landlord_rooms" }
         ],
         [
-          { text: "🔧 Sự cố chờ xử lý", callback_data: "landlord_pending_issues" },
-          { text: "📸 Nhắc chốt số Đ/N", callback_data: "landlord_notify_meter" }
+          { text: "🔧 Sự cố chờ", callback_data: "landlord_pending_issues" },
+          { text: "📸 Nhắc chốt số", callback_data: "landlord_notify_meter" }
         ],
         [
           { text: "❓ Mục lục lệnh", callback_data: "show_help" }
@@ -289,12 +322,12 @@ const getMenuMarkup = (roleName) => {
     return {
       inline_keyboard: [
         [
-          { text: "💵 Hóa đơn hiện tại", callback_data: "tenant_invoice" },
-          { text: "📜 Chi tiết hợp đồng", callback_data: "tenant_contract" }
+          { text: "💵 Hóa đơn", callback_data: "tenant_invoice" },
+          { text: "📜 Hợp đồng", callback_data: "tenant_contract" }
         ],
         [
-          { text: "🔧 Báo hỏng thiết bị", callback_data: "tenant_report_issue" },
-          { text: "📞 Thông tin chủ nhà", callback_data: "tenant_landlord" }
+          { text: "🔧 Báo sự cố", callback_data: "tenant_report_issue" },
+          { text: "📞 Chủ nhà", callback_data: "tenant_landlord" }
         ],
         [
           { text: "❓ Mục lục lệnh", callback_data: "show_help" }
@@ -305,12 +338,12 @@ const getMenuMarkup = (roleName) => {
     return {
       inline_keyboard: [
         [
-          { text: "📊 Thống kê hệ thống", callback_data: "admin_stats" },
-          { text: "⬆️ Yêu cầu nâng cấp", callback_data: "admin_upgrades" }
+          { text: "📊 Thống kê", callback_data: "admin_stats" },
+          { text: "⬆️ Nâng cấp", callback_data: "admin_upgrades" }
         ],
         [
-          { text: "💳 Nhật ký SePay", callback_data: "admin_sepay" },
-          { text: "🎫 Ticket kháng nghị", callback_data: "admin_tickets" }
+          { text: "💳 Log SePay", callback_data: "admin_sepay" },
+          { text: "🎫 Kháng nghị", callback_data: "admin_tickets" }
         ],
         [
           { text: "❓ Mục lục lệnh", callback_data: "show_help" }
@@ -342,6 +375,7 @@ exports.handleWebhook = async (req, res) => {
     // 1. XỬ LÝ SỰ KIỆN CLICK NÚT BẤM (CALLBACK QUERY)
     if (callback_query) {
       const chatId = callback_query.message.chat.id;
+      const messageId = callback_query.message.message_id;
       const callbackData = callback_query.data;
 
       // Tìm người dùng liên kết với telegramChatId này
@@ -356,6 +390,11 @@ exports.handleWebhook = async (req, res) => {
       }
 
       const roleName = user.roleData ? user.roleData.name : null;
+
+      // Ẩn ngay nút hành động 1 lần (không ẩn bảng /menu hoặc nút sự cố xử lý riêng bên dưới)
+      if (messageId && !MENU_CALLBACKS.has(callbackData) && !callbackData.startsWith("landlord_status_")) {
+        await editTelegramReplyMarkup(chatId, messageId);
+      }
 
       // --- XỬ LÝ HÀNH ĐỘNG HỦY THAO TÁC / XEM MỤC LỤC ---
       if (callbackData === "cancel_action") {
@@ -649,7 +688,7 @@ exports.handleWebhook = async (req, res) => {
             `⚠️ Mức độ: **${SEVERITY_LABELS[severity]}**\n\n📸 Bạn có muốn gửi **ảnh chụp sự cố** không? (Tối đa 3 ảnh)\nHãy gửi ảnh trực tiếp tại đây hoặc bấm nút bên dưới để gửi báo cáo ngay:`,
             {
               inline_keyboard: [[
-                { text: "✅ Gửi báo cáo ngay", callback_data: "tenant_issue_submit" },
+                { text: "✅ Gửi ngay", callback_data: "tenant_issue_submit" },
                 { text: "❌ Hủy bỏ", callback_data: "cancel_action" }
               ]]
             }
@@ -716,8 +755,8 @@ exports.handleWebhook = async (req, res) => {
 
             await sendTelegramMessage(landlordChatId, landlordMsg, {
               inline_keyboard: [[
-                { text: "✅ Xác nhận đã nhận tiền", callback_data: `landlord_invoice_confirm_${invoice.id}_${method}` },
-                { text: "❌ Chưa nhận được", callback_data: `landlord_invoice_reject_${invoice.id}` }
+                { text: "✅ Đã nhận tiền", callback_data: `landlord_invoice_confirm_${invoice.id}_${method}` },
+                { text: "❌ Chưa nhận", callback_data: `landlord_invoice_reject_${invoice.id}` }
               ]]
             });
           }
@@ -962,6 +1001,13 @@ exports.handleWebhook = async (req, res) => {
 
         // Bấm lại nút cùng trạng thái: không đổi gì, không nhắn lại khách
         if (request.status === dbStatus) {
+          if (statusType === 'repairing') {
+            await editTelegramReplyMarkup(chatId, messageId, {
+              inline_keyboard: [[{ text: "✅ Đã xong", callback_data: `landlord_status_resolved_${requestId}` }]]
+            });
+          } else {
+            await editTelegramReplyMarkup(chatId, messageId);
+          }
           await sendTelegramMessage(chatId, `ℹ️ Sự cố của phòng ${escMd(request.room.roomNumber)} đã ở trạng thái **${statusText}**.`);
           return res.status(200).send("OK");
         }
@@ -973,6 +1019,15 @@ exports.handleWebhook = async (req, res) => {
         } catch (err) {
           await sendTelegramMessage(chatId, `❌ ${err.statusCode ? err.message : 'Không thể cập nhật trạng thái sự cố.'}`);
           return res.status(200).send("OK");
+        }
+
+        // Cập nhật nút trên tin nhắn: Đang sửa -> giữ nút Đã xong; Đã xong -> ẩn hết
+        if (statusType === 'repairing') {
+          await editTelegramReplyMarkup(chatId, messageId, {
+            inline_keyboard: [[{ text: "✅ Đã xong", callback_data: `landlord_status_resolved_${requestId}` }]]
+          });
+        } else {
+          await editTelegramReplyMarkup(chatId, messageId);
         }
 
         // Phản hồi chủ nhà
@@ -1027,7 +1082,7 @@ exports.handleWebhook = async (req, res) => {
               `✅ Đã đính kèm **${images.length}/3 ảnh**. Bạn có thể gửi thêm ảnh hoặc bấm nút bên dưới để gửi báo cáo:`,
               {
                 inline_keyboard: [[
-                  { text: `✅ Gửi báo cáo (${images.length} ảnh)`, callback_data: "tenant_issue_submit" },
+                  { text: `✅ Gửi (${images.length} ảnh)`, callback_data: "tenant_issue_submit" },
                   { text: "❌ Hủy bỏ", callback_data: "cancel_action" }
                 ]]
               }
@@ -1040,7 +1095,7 @@ exports.handleWebhook = async (req, res) => {
             "❌ Không thể tải ảnh sự cố lúc này. Bạn có thể gửi lại ảnh hoặc bấm **Gửi báo cáo ngay**:",
             {
               inline_keyboard: [[
-                { text: "✅ Gửi báo cáo ngay", callback_data: "tenant_issue_submit" },
+                { text: "✅ Gửi ngay", callback_data: "tenant_issue_submit" },
                 { text: "❌ Hủy bỏ", callback_data: "cancel_action" }
               ]]
             }
@@ -1058,7 +1113,7 @@ exports.handleWebhook = async (req, res) => {
           await sendTelegramMessage(
             chatId,
             "⚠️ AI chưa đọc rõ số trên ảnh. Bạn có thể gửi lại ảnh rõ hơn hoặc bấm nút bên dưới để nhập tay:",
-            { inline_keyboard: [[{ text: "✏️ Nhập lại bằng tay", callback_data: `tenant_meter_manual_${session.roomId}_${session.meterType}_${session.period}` }]] }
+            { inline_keyboard: [[{ text: "✏️ Nhập tay", callback_data: `tenant_meter_manual_${session.roomId}_${session.meterType}_${session.period}` }]] }
           );
           return res.status(200).send("OK");
         }
@@ -1070,8 +1125,8 @@ exports.handleWebhook = async (req, res) => {
           `🤖 AI đọc được chỉ số **${label}**: **${detectedValue} ${unit}**.\nVui lòng xác nhận để lưu cho kỳ **${session.period}**:`,
           {
             inline_keyboard: [[
-              { text: "✅ Xác nhận lưu số", callback_data: `tenant_meter_confirm_${session.roomId}_${session.meterType}_${session.period}_${Math.round(Number(detectedValue))}` },
-              { text: "✏️ Nhập lại bằng tay", callback_data: `tenant_meter_manual_${session.roomId}_${session.meterType}_${session.period}` }
+              { text: "✅ Lưu số này", callback_data: `tenant_meter_confirm_${session.roomId}_${session.meterType}_${session.period}_${Math.round(Number(detectedValue))}` },
+              { text: "✏️ Nhập tay", callback_data: `tenant_meter_manual_${session.roomId}_${session.meterType}_${session.period}` }
             ]]
           }
         );
@@ -1342,7 +1397,7 @@ const saveTenantMeterReadingAndAutoInvoice = async ({ chatId, user, roomId, mete
       `📸 Vui lòng gửi tiếp **ảnh đồng hồ ${missingLabel}** rõ số (hoặc chọn nhập bằng tay bên dưới):`,
       {
         inline_keyboard: [[
-          { text: "✏️ Nhập bằng tay", callback_data: `tenant_meter_manual_${roomId}_${missingType}_${period}` },
+          { text: "✏️ Nhập tay", callback_data: `tenant_meter_manual_${roomId}_${missingType}_${period}` },
           { text: "❌ Hủy bỏ", callback_data: "cancel_action" }
         ]]
       }
@@ -1386,8 +1441,8 @@ const saveTenantMeterReadingAndAutoInvoice = async ({ chatId, user, roomId, mete
 
     const payMarkup = {
       inline_keyboard: [[
-        { text: "🏦 Đã chuyển khoản (Báo chủ trọ)", callback_data: `tenant_paid_bank_${invoiceId}` },
-        { text: "💵 Thanh toán tiền mặt", callback_data: `tenant_paid_cash_${invoiceId}` }
+        { text: "🏦 Đã chuyển khoản", callback_data: `tenant_paid_bank_${invoiceId}` },
+        { text: "💵 Tiền mặt", callback_data: `tenant_paid_cash_${invoiceId}` }
       ]]
     };
 

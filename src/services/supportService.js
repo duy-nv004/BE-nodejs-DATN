@@ -134,8 +134,8 @@ exports.createTenantRequest = async (tenantId, { description, severity, roomId, 
                         const landlordActionMarkup = {
                             inline_keyboard: [
                                 [
-                                    { text: "🛠️ Đang tiến hành sửa", callback_data: `landlord_status_repairing_${newRequest.id}` },
-                                    { text: "✅ Đã giải quyết xong", callback_data: `landlord_status_resolved_${newRequest.id}` }
+                                    { text: "🛠️ Đang sửa", callback_data: `landlord_status_repairing_${newRequest.id}` },
+                                    { text: "✅ Đã xong", callback_data: `landlord_status_resolved_${newRequest.id}` }
                                 ]
                             ]
                         };

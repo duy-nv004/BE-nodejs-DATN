@@ -345,8 +345,8 @@ exports.notifyTenantsMeterReading = async (landlordId, { buildingId, period } = 
 
         const replyMarkup = {
             inline_keyboard: [[
-                { text: '⚡ Gửi ảnh đồng hồ điện', callback_data: `tenant_meter_electricity_${c.roomId}_${targetPeriod}` },
-                { text: '💧 Gửi ảnh đồng hồ nước', callback_data: `tenant_meter_water_${c.roomId}_${targetPeriod}` }
+                { text: '⚡ Chốt điện', callback_data: `tenant_meter_electricity_${c.roomId}_${targetPeriod}` },
+                { text: '💧 Chốt nước', callback_data: `tenant_meter_water_${c.roomId}_${targetPeriod}` }
             ]]
         };
 
