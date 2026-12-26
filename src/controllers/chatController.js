@@ -35,6 +35,64 @@ exports.chat = async (req, res) => {
     }
 };
 
+exports.chatStream = async (req, res) => {
+    try {
+        if (req.user) {
+            await assertChatLimit(req.user);
+        }
+    } catch (err) {
+        return res.status(err.statusCode || 500).json({ message: err.message });
+    }
+
+    if (typeof res.writeHead === 'function') {
+        res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            'Connection': 'keep-alive',
+            'X-Accel-Buffering': 'no'
+        });
+    }
+    if (typeof res.flushHeaders === 'function') {
+        res.flushHeaders();
+    }
+
+    const abortController = new AbortController();
+    let clientClosed = false;
+    if (typeof req.on === 'function') {
+        req.on('close', () => {
+            clientClosed = true;
+            abortController.abort();
+        });
+    }
+
+    const emitEvent = (event, data) => {
+        if (clientClosed) return;
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+        const result = await chatService.chatStream(req.user, req.body?.messages, {
+            toolsForUser: chatTools.toolsForUser,
+            signal: abortController.signal,
+            onToken: (delta) => emitEvent('token', { delta })
+        });
+        if (req.user?.id) {
+            await consumeChatLimit(req.user.id);
+        }
+        emitEvent('done', result);
+    } catch (err) {
+        if (!clientClosed && err?.name !== 'AbortError') {
+            emitEvent('error', {
+                message: err?.statusCode ? err.message : 'Có lỗi xảy ra, vui lòng thử lại sau.'
+            });
+        }
+    } finally {
+        if (!clientClosed && typeof res.end === 'function') {
+            res.end();
+        }
+    }
+};
+
 /**
  * Thực thi tool sau khi người dùng đã bấm Xác nhận trên widget.
  * Quyền + tham số được kiểm tra lại từ đầu trong chatTools.executeTool.

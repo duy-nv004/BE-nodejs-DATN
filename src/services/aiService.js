@@ -260,3 +260,205 @@ exports.readCccdFromImage = async (filesOrFile) => {
         throw createError(422, "Không thể nhận diện được thông tin từ ảnh căn cước công dân này. Vui lòng chụp rõ và vuông góc hơn.");
     }
 };
+
+const AUDIO_EXT_MAP = {
+    'audio/webm': 'webm',
+    'video/webm': 'webm',
+    'audio/mp4': 'mp4',
+    'audio/x-m4a': 'm4a',
+    'audio/mpeg': 'mp3',
+    'audio/mp3': 'mp3',
+    'audio/wav': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/ogg': 'ogg',
+    'audio/aac': 'aac',
+};
+
+/**
+ * Chuyển giọng nói (audio buffer) sang văn bản tiếng Việt bằng OpenAI Whisper.
+ */
+exports.transcribeAudio = async (file) => {
+    if (!file || !Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
+        throw createError(400, "Vui lòng gửi file âm thanh hợp lệ.");
+    }
+
+    const mime = String(file.mimetype || 'audio/webm').split(';')[0].trim().toLowerCase();
+    const ext = AUDIO_EXT_MAP[mime] || 'webm';
+    const filename = file.originalname || `voice.${ext}`;
+
+    try {
+        const audioFile = typeof OpenAI.toFile === 'function'
+            ? await OpenAI.toFile(file.buffer, filename, { type: mime })
+            : file;
+
+        const transcription = await getOpenAI().audio.transcriptions.create({
+            file: audioFile,
+            model: "whisper-1",
+            language: "vi",
+            prompt: "Ghi chỉ số điện kWh, chỉ số nước m3, phòng trọ 101, 102, 201, hóa đơn, hợp đồng, HomeSync."
+        });
+
+        const text = String(transcription?.text || '').trim();
+        if (!text) {
+            throw createError(422, "Không nhận diện được giọng nói rõ ràng. Vui lòng nói lại gần micro hơn.");
+        }
+        return { text };
+    } catch (err) {
+        if (err?.statusCode) throw err;
+        const mapped = mapOpenAIError(err);
+        if (mapped) throw mapped;
+        console.error("OpenAI Whisper Error:", err);
+        throw createError(502, "Không thể chuyển giọng nói thành văn bản lúc này, vui lòng thử lại.");
+    }
+};
+
+const ALLOWED_SEARCH_SORTS = new Set(['newest', 'price_asc', 'price_desc']);
+
+const toOptionalPositiveNum = (v) => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+};
+
+/**
+ * Phân tích câu tìm phòng tự nhiên sang bộ lọc truy vấn DB (JSON có kiểm soát).
+ */
+exports.parseNaturalRoomSearch = async (queryText, availableLocations = {}) => {
+    const query = String(queryText ?? '').trim();
+    if (!query) {
+        throw createError(400, "Vui lòng nhập nội dung tìm kiếm.");
+    }
+    if (query.length > 300) {
+        throw createError(400, "Câu tìm kiếm tối đa 300 ký tự.");
+    }
+
+    const citiesHint = Array.isArray(availableLocations?.cities) && availableLocations.cities.length > 0
+        ? `Các tỉnh/thành phố phổ biến trong hệ thống: ${availableLocations.cities.slice(0, 15).map((c) => c.name || c).join(', ')}.`
+        : '';
+
+    try {
+        const response = await getOpenAI().chat.completions.create({
+            model: "gpt-4o-mini",
+            response_format: { type: "json_object" },
+            temperature: 0.1,
+            max_tokens: 300,
+            messages: [
+                {
+                    role: "system",
+                    content: `Bạn là bộ phân tích truy vấn tìm phòng trọ tại Việt Nam.
+Hãy chuyển câu tìm kiếm tự nhiên thành JSON với ĐÚNG các trường sau (không thêm trường lạ):
+{
+  "city": string hoặc null (ví dụ "Hà Nội", "TP. Hồ Chí Minh"),
+  "district": string hoặc null (ví dụ "Quận Cầu Giấy", "Quận 1"),
+  "ward": string hoặc null,
+  "minPrice": number (VND/tháng) hoặc null,
+  "maxPrice": number (VND/tháng, ví dụ "3.5 triệu" -> 3500000) hoặc null,
+  "minArea": number (m2) hoặc null,
+  "capacity": integer (số người ở tối thiểu) hoặc null,
+  "amenities": mảng string tiện ích (ví dụ ["Điều hòa", "Wifi", "Nóng lạnh", "Tủ lạnh", "Máy giặt", "Ban công", "Chỗ để xe"]),
+  "search": string từ khóa bổ sung (tên đường, trường học...) hoặc null,
+  "sort": "newest" | "price_asc" | "price_desc",
+  "explanation": string giải thích ngắn gọn (1 câu tiếng Việt) những tiêu chí bạn đã hiểu
+}
+${citiesHint}
+Chỉ trả về JSON hợp lệ.`
+                },
+                { role: "user", content: query }
+            ]
+        });
+
+        const rawContent = response?.choices?.[0]?.message?.content || '{}';
+        const parsed = JSON.parse(rawContent);
+
+        const amenities = Array.isArray(parsed.amenities)
+            ? parsed.amenities.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 8)
+            : [];
+        const rawCap = toOptionalPositiveNum(parsed.capacity);
+
+        return {
+            city: parsed.city ? String(parsed.city).trim() : null,
+            district: parsed.district ? String(parsed.district).trim() : null,
+            ward: parsed.ward ? String(parsed.ward).trim() : null,
+            minPrice: toOptionalPositiveNum(parsed.minPrice),
+            maxPrice: toOptionalPositiveNum(parsed.maxPrice),
+            minArea: toOptionalPositiveNum(parsed.minArea),
+            capacity: rawCap && Number.isInteger(rawCap) && rawCap >= 1 ? rawCap : null,
+            amenities,
+            search: parsed.search ? String(parsed.search).trim() : null,
+            sort: ALLOWED_SEARCH_SORTS.has(parsed.sort) ? parsed.sort : 'newest',
+            explanation: String(parsed.explanation || 'Đã lọc phòng theo yêu cầu của bạn.').trim()
+        };
+    } catch (err) {
+        if (err?.statusCode) throw err;
+        const mapped = mapOpenAIError(err);
+        if (mapped) throw mapped;
+        console.error("OpenAI parseNaturalRoomSearch Error:", err);
+        throw createError(502, "Không thể phân tích câu tìm kiếm lúc này.");
+    }
+};
+
+/**
+ * Sinh tiêu đề và mô tả phòng chuẩn SEO hoặc tối ưu đăng Facebook/Zalo.
+ */
+exports.generateRoomDescription = async (payload) => {
+    if (!payload || typeof payload !== 'object' || (!payload.roomNumber && !payload.price && !payload.area)) {
+        throw createError(400, "Vui lòng nhập ít nhất số phòng, giá thuê hoặc diện tích để AI viết mô tả.");
+    }
+
+    const tone = payload.tone === 'social' ? 'social' : 'public_seo';
+    const amenities = Array.isArray(payload.amenities)
+        ? payload.amenities.filter(Boolean).join(', ')
+        : String(payload.amenities || '').trim();
+
+    const styleGuide = tone === 'social'
+        ? "Phong cách đăng bài Facebook/Zalo: tiêu đề thu hút chú ý, mô tả có bullet gọn gàng, dùng emoji vừa phải (tối đa 4-5 icon), kết thúc bằng lời kêu gọi xem phòng."
+        : "Phong cách đăng trang Public chuẩn SEO: chuyên nghiệp, rõ ràng, không lạm dụng emoji, nhấn mạnh vị trí, giá, diện tích, tiện ích và phù hợp cho người thuê.";
+
+    const infoLines = [
+        payload.roomNumber ? `Số phòng: ${payload.roomNumber}` : null,
+        payload.buildingName ? `Tòa nhà: ${payload.buildingName}` : null,
+        payload.address ? `Địa chỉ: ${payload.address}` : null,
+        payload.district || payload.city ? `Khu vực: ${[payload.district, payload.city].filter(Boolean).join(', ')}` : null,
+        payload.price ? `Giá thuê: ${Number(payload.price).toLocaleString('vi-VN')} VND/tháng` : null,
+        payload.depositAmount ? `Tiền cọc: ${Number(payload.depositAmount).toLocaleString('vi-VN')} VND` : null,
+        payload.area ? `Diện tích: ${payload.area} m2` : null,
+        payload.capacity ? `Sức chứa: ${payload.capacity} người` : null,
+        amenities ? `Tiện ích: ${amenities}` : null,
+        payload.highlights ? `Điểm nổi bật thêm: ${payload.highlights}` : null,
+    ].filter(Boolean).join('\n');
+
+    try {
+        const response = await getOpenAI().chat.completions.create({
+            model: "gpt-4o-mini",
+            response_format: { type: "json_object" },
+            temperature: 0.7,
+            max_tokens: 450,
+            messages: [
+                {
+                    role: "system",
+                    content: `Bạn là chuyên gia viết tin cho thuê phòng trọ tại Việt Nam.
+${styleGuide}
+Chỉ sử dụng thông tin được cung cấp, KHÔNG tự bịa giá hay tiện ích không có.
+Trả về JSON đúng định dạng: { "title": "tiêu đề ngắn gọn <= 90 ký tự", "description": "nội dung mô tả hoàn chỉnh (120-250 từ)" }.`
+                },
+                { role: "user", content: infoLines }
+            ]
+        });
+
+        const rawContent = response?.choices?.[0]?.message?.content || '{}';
+        const parsed = JSON.parse(rawContent);
+        const title = String(parsed.title || '').trim();
+        const description = String(parsed.description || '').trim();
+
+        if (!description) {
+            throw createError(502, "AI chưa tạo được nội dung phù hợp, vui lòng thử lại.");
+        }
+        return { title, description };
+    } catch (err) {
+        if (err?.statusCode) throw err;
+        const mapped = mapOpenAIError(err);
+        if (mapped) throw mapped;
+        console.error("OpenAI generateRoomDescription Error:", err);
+        throw createError(502, "Không thể tạo mô tả phòng lúc này, vui lòng thử lại.");
+    }
+};

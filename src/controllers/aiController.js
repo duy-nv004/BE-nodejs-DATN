@@ -23,3 +23,22 @@ exports.scanCccd = async (req, res) => {
         res.status(err.statusCode || 500).json({ message: err.message });
     }
 };
+
+exports.transcribe = async (req, res) => {
+    try {
+        const result = await aiService.transcribeAudio(req.file);
+        res.status(200).json(result);
+    } catch (err) {
+        res.status(err.statusCode || 500).json({ message: err.message });
+    }
+};
+
+exports.generateRoomDescription = async (req, res) => {
+    try {
+        const result = await aiService.generateRoomDescription(req.body);
+        await consumeAILimit(req.user.id);
+        res.status(200).json(result);
+    } catch (err) {
+        res.status(err.statusCode || 500).json({ message: err.message });
+    }
+};

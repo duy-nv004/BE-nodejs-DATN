@@ -26,6 +26,7 @@ const executeLimiter = rateLimit({
 });
 
 router.post('/', protect, chatLimiter, checkChatLimit, chatController.chat);
+router.post('/stream', protect, chatLimiter, checkChatLimit, chatController.chatStream);
 
 // Thực thi tool sau xác nhận của người dùng (mỗi lần bấm Xác nhận = 1 call có chủ đích)
 router.post('/execute', protect, executeLimiter, chatController.execute);

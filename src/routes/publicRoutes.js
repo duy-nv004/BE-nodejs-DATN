@@ -3,6 +3,7 @@ const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const {
     getPublicRooms,
+    aiSearchPublicRooms,
     getPublicLocations,
     getPublicRoomDetail,
     getRoomImage,
@@ -27,7 +28,16 @@ const statusLimiter = rateLimit({
     message: { message: 'Bạn kiểm tra trạng thái quá nhanh, vui lòng thử lại sau ít giây.' }
 });
 
+const aiSearchLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 15,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { message: 'Bạn tìm kiếm bằng AI hơi nhanh, vui lòng thử lại sau ít giây.' }
+});
+
 router.get('/rooms', getPublicRooms);
+router.post('/rooms/ai-search', aiSearchLimiter, aiSearchPublicRooms);
 router.get('/locations', getPublicLocations);
 router.get('/rooms/:id', getPublicRoomDetail);
 router.get('/room-images/:filename', getRoomImage);

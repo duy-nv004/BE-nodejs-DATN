@@ -122,4 +122,31 @@ upload.cccd = makePersistentUpload('uploads/cccd/', 'cccd');
 upload.rooms = makePersistentUpload('uploads/rooms/', 'rooms', 5);
 upload.hasValidImageMagicBytes = hasValidImageMagicBytes;
 
+const ALLOWED_AUDIO_MIMES = [
+    'audio/webm',
+    'audio/mp4',
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/wav',
+    'audio/x-wav',
+    'audio/ogg',
+    'audio/x-m4a',
+    'audio/aac',
+    'video/webm',
+];
+upload.audio = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+        fileSize: 10 * 1024 * 1024,
+        files: 1,
+    },
+    fileFilter: (req, file, cb) => {
+        const mime = String(file.mimetype || '').split(';')[0].trim().toLowerCase();
+        if (!ALLOWED_AUDIO_MIMES.includes(mime)) {
+            return cb(new Error('Định dạng âm thanh không được hỗ trợ (chỉ nhận WEBM, MP4, MP3, WAV, OGG, M4A).'));
+        }
+        cb(null, true);
+    },
+});
+
 module.exports = upload;

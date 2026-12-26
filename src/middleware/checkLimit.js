@@ -163,7 +163,7 @@ const checkAILimit = async (req, res, next) => {
         // Quyền dùng AI = 0 (tương đương false / không cho dùng)
         if (plan.maxAICallsPerMonth === 0) {
             return res.status(403).json({
-                message: `Gói ${user.plan.toUpperCase()} hiện tại của bạn không hỗ trợ tính năng đọc số bằng AI. Vui lòng nâng cấp gói cước!`
+                message: `Gói ${user.plan.toUpperCase()} hiện tại của bạn không hỗ trợ tính năng AI. Vui lòng nâng cấp gói cước!`
             });
         }
 
@@ -174,7 +174,7 @@ const checkAILimit = async (req, res, next) => {
 
         if (getUsedThisMonth(user) >= plan.maxAICallsPerMonth) {
             return res.status(403).json({
-                message: `Bạn đã sử dụng hết hạn mức quét ảnh AI trong tháng này (${plan.maxAICallsPerMonth} lượt). Vui lòng nâng cấp lên gói Pro để không giới hạn!`
+                message: `Bạn đã sử dụng hết hạn mức tính năng AI trong tháng này (${plan.maxAICallsPerMonth} lượt). Vui lòng nâng cấp lên gói Pro để không giới hạn!`
             });
         }
 

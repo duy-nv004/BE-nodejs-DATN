@@ -356,6 +356,67 @@ const defaultAi = {
             return { toolCall: { name: toolCall.function.name, arguments: args }, content: msg.content };
         }
         return msg?.content;
+    },
+
+    async completeStream(messages, tools, { onToken, signal } = {}) {
+        if (!openaiClient) {
+            const OpenAI = require("openai");
+            openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+        }
+        const stream = await openaiClient.chat.completions.create(
+            {
+                model: "gpt-4o-mini",
+                messages,
+                max_tokens: 400,
+                temperature: 0.3,
+                stream: true,
+                ...(tools && tools.length > 0 ? { tools, tool_choice: "auto" } : {})
+            },
+            signal ? { signal } : undefined
+        );
+
+        let fullContent = "";
+        const toolCallMap = new Map();
+
+        for await (const chunk of stream) {
+            const delta = chunk?.choices?.[0]?.delta;
+            if (!delta) continue;
+
+            if (typeof delta.content === "string" && delta.content.length > 0) {
+                fullContent += delta.content;
+                if (typeof onToken === "function") onToken(delta.content);
+            }
+
+            if (Array.isArray(delta.tool_calls)) {
+                for (const tc of delta.tool_calls) {
+                    const idx = tc.index ?? 0;
+                    if (!toolCallMap.has(idx)) {
+                        toolCallMap.set(idx, { name: "", argumentsText: "" });
+                    }
+                    const entry = toolCallMap.get(idx);
+                    if (tc.function?.name) entry.name += tc.function.name;
+                    if (tc.function?.arguments) entry.argumentsText += tc.function.arguments;
+                }
+            }
+        }
+
+        if (toolCallMap.size > 1) {
+            const toolCalls = Array.from(toolCallMap.values()).map((tc) => {
+                let args = {};
+                try { args = JSON.parse(tc.argumentsText || "{}"); } catch { /* ignore */ }
+                return { name: tc.name, arguments: args };
+            });
+            return { multipleToolCalls: true, toolCalls, content: fullContent };
+        }
+
+        if (toolCallMap.size === 1) {
+            const first = Array.from(toolCallMap.values())[0];
+            let args = {};
+            try { args = JSON.parse(first.argumentsText || "{}"); } catch { /* ignore */ }
+            return { toolCall: { name: first.name, arguments: args }, content: fullContent };
+        }
+
+        return fullContent;
     }
 };
 
@@ -408,6 +469,61 @@ exports.chat = async (user, messages, { repo = defaultRepo, ai = defaultAi, tool
     let reply = typeof aiResult === "string" ? aiResult.trim() : "";
     if (!reply) throw createError(502, "Trợ lý đang bận, vui lòng thử lại sau.");
     return reply;
+};
+
+const formatChatResult = async (user, aiResult) => {
+    if (
+        aiResult &&
+        typeof aiResult === "object" &&
+        (aiResult.multipleToolCalls || (Array.isArray(aiResult.toolCalls) && aiResult.toolCalls.length > 1))
+    ) {
+        return {
+            reply: "Để đảm bảo chính xác, vui lòng thực hiện từng thao tác một. Bạn hãy yêu cầu một hành động cụ thể trước nhé!",
+            warning: "Chỉ hỗ trợ thực hiện từng thao tác một trong mỗi lượt."
+        };
+    }
+
+    if (aiResult && typeof aiResult === "object" && aiResult.toolCall) {
+        const reply = typeof aiResult.content === "string" && aiResult.content.trim()
+            ? aiResult.content.trim()
+            : "Bạn xác nhận thực hiện hành động này chứ?";
+        const actionId = crypto.randomUUID();
+        const pendingAction = {
+            actionId,
+            tool: aiResult.toolCall.name,
+            params: aiResult.toolCall.arguments
+        };
+        await registerPendingAction(actionId, {
+            userId: user?.id,
+            tool: pendingAction.tool,
+            params: pendingAction.params
+        });
+        return { reply, pendingAction, proposedAction: pendingAction };
+    }
+
+    const reply = typeof aiResult === "string" ? aiResult.trim() : "";
+    if (!reply) throw createError(502, "Trợ lý đang bận, vui lòng thử lại sau.");
+    return { reply };
+};
+
+exports.chatStream = async (user, messages, { onToken, signal, repo = defaultRepo, ai = defaultAi, toolsForUser } = {}) => {
+    const history = exports.validateMessages(messages);
+    const context = await exports.buildContext(user, repo);
+    const tools = toolsForUser ? toolsForUser(user) : [];
+
+    let aiResult;
+    try {
+        aiResult = await ai.completeStream(
+            [{ role: "system", content: systemPrompt(user, context) }, ...history],
+            tools,
+            { onToken, signal }
+        );
+    } catch (err) {
+        if (err?.name === "AbortError") throw err;
+        console.error("[chatService] Lỗi gọi AI stream:", err.message);
+    }
+
+    return formatChatResult(user, aiResult);
 };
 
 const pendingActionsMemory = new Map();

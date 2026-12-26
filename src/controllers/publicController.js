@@ -1,7 +1,10 @@
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const bookingService = require('../services/bookingService');
+const aiService = require('../services/aiService');
+const { getRedisClient } = require('../config/redis');
 const { sendError } = require('../utils/errors');
 
 const tryExtractUserId = (req) => {
@@ -19,6 +22,84 @@ exports.getPublicRooms = async (req, res) => {
     try {
         const result = await bookingService.getPublicRooms(req.query);
         res.json(result);
+    } catch (err) {
+        sendError(res, err);
+    }
+};
+
+exports.aiSearchPublicRooms = async (req, res) => {
+    try {
+        const rawQuery = String(req.body?.query ?? '').trim();
+        if (!rawQuery) {
+            return res.status(400).json({ message: 'Vui lòng nhập nội dung tìm kiếm.' });
+        }
+        if (rawQuery.length > 300) {
+            return res.status(400).json({ message: 'Câu tìm kiếm tối đa 300 ký tự.' });
+        }
+
+        const page = req.body?.page || 1;
+        const limit = req.body?.limit || 24;
+        const normalized = rawQuery.toLowerCase().replace(/\s+/g, ' ');
+        const cacheKey = `ai:room-search:${crypto.createHash('sha256').update(normalized).digest('hex')}`;
+
+        let filters = null;
+        let fallback = false;
+        let redis = null;
+        try {
+            redis = typeof getRedisClient === 'function' ? getRedisClient() : null;
+            if (redis) {
+                const cached = await redis.get(cacheKey);
+                if (cached) filters = JSON.parse(cached);
+            }
+        } catch {}
+
+        if (!filters) {
+            try {
+                const locations = await bookingService.getPublicLocations();
+                filters = await aiService.parseNaturalRoomSearch(rawQuery, locations);
+                if (redis) {
+                    try {
+                        await redis.set(cacheKey, JSON.stringify(filters), 'EX', 600);
+                    } catch {}
+                }
+            } catch {
+                fallback = true;
+                filters = {
+                    city: null,
+                    district: null,
+                    ward: null,
+                    minPrice: null,
+                    maxPrice: null,
+                    minArea: null,
+                    capacity: null,
+                    amenities: [],
+                    search: rawQuery,
+                    sort: 'newest',
+                    explanation: 'Đang tìm theo từ khóa trực tiếp.'
+                };
+            }
+        }
+
+        const queryParams = { page, limit, sort: filters.sort || 'newest' };
+        if (filters.city) queryParams.city = filters.city;
+        if (filters.district) queryParams.district = filters.district;
+        if (filters.ward) queryParams.ward = filters.ward;
+        if (filters.minPrice != null) queryParams.minPrice = filters.minPrice;
+        if (filters.maxPrice != null) queryParams.maxPrice = filters.maxPrice;
+        if (filters.minArea != null) queryParams.minArea = filters.minArea;
+        if (filters.capacity != null) queryParams.capacity = filters.capacity;
+        if (Array.isArray(filters.amenities) && filters.amenities.length > 0) {
+            queryParams.amenity = filters.amenities.join(',');
+        }
+        if (filters.search) queryParams.search = filters.search;
+
+        const roomResult = await bookingService.getPublicRooms(queryParams);
+        res.json({
+            ...roomResult,
+            appliedFilters: filters,
+            explanation: filters.explanation,
+            fallback
+        });
     } catch (err) {
         sendError(res, err);
     }
