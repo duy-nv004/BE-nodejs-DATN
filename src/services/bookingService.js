@@ -138,6 +138,7 @@ exports.getPublicRooms = async (query = {}) => {
     const minPrice = query.minPrice !== undefined && query.minPrice !== '' ? Number(query.minPrice) : null;
     const maxPrice = query.maxPrice !== undefined && query.maxPrice !== '' ? Number(query.maxPrice) : null;
     const minArea = query.minArea !== undefined && query.minArea !== '' ? Number(query.minArea) : null;
+    const maxArea = query.maxArea !== undefined && query.maxArea !== '' ? Number(query.maxArea) : null;
     const capacityFilter = query.capacity !== undefined && query.capacity !== '' ? Number(query.capacity) : null;
 
     // Đẩy các điều kiện lọc phạm vi giá, diện tích, sức chứa xuống SQL trước để tránh tải thừa dữ liệu
@@ -147,8 +148,10 @@ exports.getPublicRooms = async (query = {}) => {
         if (Number.isFinite(minPrice)) roomWhere.price[Op.gte] = minPrice;
         if (Number.isFinite(maxPrice)) roomWhere.price[Op.lte] = maxPrice;
     }
-    if (Number.isFinite(minArea)) {
-        roomWhere.area = { [Op.gte]: minArea };
+    if (Number.isFinite(minArea) || Number.isFinite(maxArea)) {
+        roomWhere.area = {};
+        if (Number.isFinite(minArea)) roomWhere.area[Op.gte] = minArea;
+        if (Number.isFinite(maxArea)) roomWhere.area[Op.lte] = maxArea;
     }
     if (Number.isFinite(capacityFilter)) {
         roomWhere.capacity = { [Op.gte]: capacityFilter };

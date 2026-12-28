@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const bookingService = require('../services/bookingService');
 const aiService = require('../services/aiService');
+const geocoding = require('../utils/geocoding');
 const { getRedisClient } = require('../config/redis');
 const { sendError } = require('../utils/errors');
 
@@ -71,8 +72,12 @@ exports.aiSearchPublicRooms = async (req, res) => {
                     minPrice: null,
                     maxPrice: null,
                     minArea: null,
+                    maxArea: null,
                     capacity: null,
                     amenities: [],
+                    nearMe: false,
+                    radiusKm: null,
+                    landmark: null,
                     search: rawQuery,
                     sort: 'newest',
                     explanation: 'Đang tìm theo từ khóa trực tiếp.'
@@ -87,16 +92,61 @@ exports.aiSearchPublicRooms = async (req, res) => {
         if (filters.minPrice != null) queryParams.minPrice = filters.minPrice;
         if (filters.maxPrice != null) queryParams.maxPrice = filters.maxPrice;
         if (filters.minArea != null) queryParams.minArea = filters.minArea;
+        if (filters.maxArea != null) queryParams.maxArea = filters.maxArea;
         if (filters.capacity != null) queryParams.capacity = filters.capacity;
         if (Array.isArray(filters.amenities) && filters.amenities.length > 0) {
             queryParams.amenity = filters.amenities.join(',');
         }
         if (filters.search) queryParams.search = filters.search;
 
+        const clientLat = req.body?.lat !== undefined && req.body?.lat !== '' ? Number(req.body.lat) : null;
+        const clientLng = req.body?.lng !== undefined && req.body?.lng !== '' ? Number(req.body.lng) : null;
+        const hasClientCoords = Number.isFinite(clientLat) && Number.isFinite(clientLng);
+        let geoContext = null;
+
+        if ((filters.nearMe || filters.radiusKm != null) && hasClientCoords) {
+            const effectiveRadius = Number(filters.radiusKm) > 0 ? Number(filters.radiusKm) : 5;
+            queryParams.lat = clientLat;
+            queryParams.lng = clientLng;
+            queryParams.radiusKm = effectiveRadius;
+            queryParams.sort = 'nearest';
+            geoContext = { lat: clientLat, lng: clientLng, radiusKm: effectiveRadius };
+        } else if (filters.landmark) {
+            let landmarkCoords = null;
+            const geoKey = `geocode:landmark:${crypto.createHash('sha256').update(`${filters.landmark}|${filters.city || ''}`.toLowerCase()).digest('hex')}`;
+            try {
+                if (redis) {
+                    const cachedGeo = await redis.get(geoKey);
+                    if (cachedGeo) landmarkCoords = JSON.parse(cachedGeo);
+                }
+            } catch {}
+
+            if (!landmarkCoords) {
+                landmarkCoords = await geocoding.geocodeLandmark(filters.landmark, filters.city || '');
+                if (landmarkCoords && redis) {
+                    try {
+                        await redis.set(geoKey, JSON.stringify(landmarkCoords), 'EX', 86400);
+                    } catch {}
+                }
+            }
+
+            if (landmarkCoords) {
+                const effectiveRadius = Number(filters.radiusKm) > 0 ? Number(filters.radiusKm) : 5;
+                queryParams.lat = landmarkCoords.lat;
+                queryParams.lng = landmarkCoords.lng;
+                queryParams.radiusKm = effectiveRadius;
+                queryParams.sort = 'nearest';
+                geoContext = { lat: landmarkCoords.lat, lng: landmarkCoords.lng, radiusKm: effectiveRadius };
+            } else if (!queryParams.search) {
+                queryParams.search = filters.landmark;
+            }
+        }
+
         const roomResult = await bookingService.getPublicRooms(queryParams);
         res.json({
             ...roomResult,
             appliedFilters: filters,
+            geoContext,
             explanation: filters.explanation,
             fallback
         });

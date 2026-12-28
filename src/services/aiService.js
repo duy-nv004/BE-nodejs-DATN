@@ -354,9 +354,13 @@ Hãy chuyển câu tìm kiếm tự nhiên thành JSON với ĐÚNG các trườ
   "minPrice": number (VND/tháng) hoặc null,
   "maxPrice": number (VND/tháng, ví dụ "3.5 triệu" -> 3500000) hoặc null,
   "minArea": number (m2) hoặc null,
+  "maxArea": number (m2) hoặc null,
   "capacity": integer (số người ở tối thiểu) hoặc null,
   "amenities": mảng string tiện ích (ví dụ ["Điều hòa", "Wifi", "Nóng lạnh", "Tủ lạnh", "Máy giặt", "Ban công", "Chỗ để xe"]),
-  "search": string từ khóa bổ sung (tên đường, trường học...) hoặc null,
+  "nearMe": boolean (true nếu người dùng muốn tìm quanh "vị trí hiện tại", "vị trí của tôi", "gần đây", "quanh đây"),
+  "radiusKm": number (số km bán kính nếu có, ví dụ "bán kính nhỏ hơn 5km" -> 5) hoặc null,
+  "landmark": string tên trường học, bệnh viện, địa danh cụ thể nếu tìm gần nơi đó (ví dụ "Đại học Bách Khoa", "Bệnh viện Bạch Mai") hoặc null,
+  "search": string từ khóa tên đường/tòa nhà bổ sung hoặc null (KHÔNG đưa cụm "vị trí hiện tại", "bán kính X km", hay tên landmark đã tách vào search),
   "sort": "newest" | "price_asc" | "price_desc",
   "explanation": string giải thích ngắn gọn (1 câu tiếng Việt) những tiêu chí bạn đã hiểu
 }
@@ -382,8 +386,12 @@ Chỉ trả về JSON hợp lệ.`
             minPrice: toOptionalPositiveNum(parsed.minPrice),
             maxPrice: toOptionalPositiveNum(parsed.maxPrice),
             minArea: toOptionalPositiveNum(parsed.minArea),
+            maxArea: toOptionalPositiveNum(parsed.maxArea),
             capacity: rawCap && Number.isInteger(rawCap) && rawCap >= 1 ? rawCap : null,
             amenities,
+            nearMe: Boolean(parsed.nearMe),
+            radiusKm: toOptionalPositiveNum(parsed.radiusKm),
+            landmark: parsed.landmark ? String(parsed.landmark).trim() : null,
             search: parsed.search ? String(parsed.search).trim() : null,
             sort: ALLOWED_SEARCH_SORTS.has(parsed.sort) ? parsed.sort : 'newest',
             explanation: String(parsed.explanation || 'Đã lọc phòng theo yêu cầu của bạn.').trim()
