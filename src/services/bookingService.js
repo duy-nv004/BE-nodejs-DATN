@@ -494,11 +494,11 @@ exports.createPublicBooking = async (data = {}, { authenticatedUserId = null } =
     if (guestEmail) validateEmail(String(guestEmail));
     if (password) validatePassword(password);
 
-    return runInTransaction(async (transaction) => {
+    const txResult = await runInTransaction(async (transaction) => {
         const txOpts = transaction ? { transaction } : {};
         const room = await Room.findByPk(roomId, {
             include: [{ model: Building, as: 'building' }],
-            ...(transaction ? { lock: transaction.LOCK?.UPDATE || true, transaction } : {})
+            ...(transaction && type === 'deposit' ? { lock: transaction.LOCK?.UPDATE || true, transaction } : txOpts)
         });
         if (!room || !room.building) {
             throw createError(404, 'Phòng trọ không tồn tại');
@@ -575,42 +575,54 @@ exports.createPublicBooking = async (data = {}, { authenticatedUserId = null } =
             await booking.save(txOpts);
         }
 
-        try {
-            const actionLabel = type === 'deposit' ? 'đặt cọc giữ phòng' : 'đặt lịch xem phòng';
-            await notificationService.createNotification(
+        return {
+            notificationPayload: {
                 landlordId,
-                type === 'deposit' ? 'Yêu cầu đặt cọc giữ phòng mới' : 'Lịch hẹn xem phòng mới',
-                `Khách ${trimmedName} (${normalizedPhone}) vừa gửi yêu cầu ${actionLabel} cho Phòng ${room.roomNumber} (${room.building.name}).`,
-                'room_booking',
-                booking.id
-            );
-            const sseService = require('./sseService');
-            sseService.sendToUser(landlordId, 'booking_created', {
-                bookingId: booking.id,
                 roomId: room.id,
                 roomNumber: room.roomNumber,
-                type,
-                guestName: trimmedName
-            });
-        } catch {
-            // Non-blocking notification
-        }
-
-        return {
-            message: type === 'deposit'
-                ? 'Đã tạo yêu cầu đặt cọc giữ phòng. Vui lòng quét mã QR để hoàn tất.'
-                : 'Đã gửi lịch hẹn xem phòng thành công! Chủ nhà sẽ sớm liên hệ xác nhận.',
-            booking,
-            payment,
-            auth: {
-                token: authResult.token,
-                user: authResult.user,
-                isNewAccount: authResult.isNewAccount,
-                requiresLogin: authResult.requiresLogin,
-                generatedPassword: authResult.generatedPassword
+                buildingName: room.building.name,
+                bookingId: booking.id
+            },
+            response: {
+                message: type === 'deposit'
+                    ? 'Đã tạo yêu cầu đặt cọc giữ phòng. Vui lòng quét mã QR để hoàn tất.'
+                    : 'Đã gửi lịch hẹn xem phòng thành công! Chủ nhà sẽ sớm liên hệ xác nhận.',
+                booking,
+                payment,
+                auth: {
+                    token: authResult.token,
+                    user: authResult.user,
+                    isNewAccount: authResult.isNewAccount,
+                    requiresLogin: authResult.requiresLogin,
+                    generatedPassword: authResult.generatedPassword
+                }
             }
         };
     });
+
+    try {
+        const { landlordId, roomId: bookedRoomId, roomNumber, buildingName, bookingId } = txResult.notificationPayload;
+        const actionLabel = type === 'deposit' ? 'đặt cọc giữ phòng' : 'đặt lịch xem phòng';
+        await notificationService.createNotification(
+            landlordId,
+            type === 'deposit' ? 'Yêu cầu đặt cọc giữ phòng mới' : 'Lịch hẹn xem phòng mới',
+            `Khách ${trimmedName} (${normalizedPhone}) vừa gửi yêu cầu ${actionLabel} cho Phòng ${roomNumber} (${buildingName}).`,
+            'room_booking',
+            bookingId
+        );
+        const sseService = require('./sseService');
+        sseService.sendToUser(landlordId, 'booking_created', {
+            bookingId,
+            roomId: bookedRoomId,
+            roomNumber,
+            type,
+            guestName: trimmedName
+        });
+    } catch {
+        // Non-blocking notification
+    }
+
+    return txResult.response;
 };
 
 // 5. KIỂM TRA TRẠNG THÁI ĐẶT PHÒNG / CỌC (POLLING TỪ TRANG PUBLIC - CHỐNG IDOR BẰNG lookupToken)
